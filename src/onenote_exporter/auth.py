@@ -1,7 +1,7 @@
 """Microsoft Graph API authentication using MSAL device code flow."""
 
-import json
 import os
+import stat
 from pathlib import Path
 
 import msal
@@ -25,8 +25,17 @@ def _load_cache() -> msal.SerializableTokenCache:
 
 
 def _save_cache(cache: msal.SerializableTokenCache) -> None:
-    if cache.has_state_changed:
-        TOKEN_CACHE_PATH.write_text(cache.serialize())
+    if not cache.has_state_changed:
+        return
+    # Write with owner-only permissions (0600) so the token isn't
+    # world-readable. Use low-level open to set mode atomically on create.
+    fd = os.open(TOKEN_CACHE_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, cache.serialize().encode())
+    finally:
+        os.close(fd)
+    # Tighten permissions on any pre-existing file that had looser mode
+    TOKEN_CACHE_PATH.chmod(0o600)
 
 
 def get_token(console=None) -> str:
