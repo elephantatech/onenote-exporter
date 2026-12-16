@@ -1,11 +1,4 @@
-.venv/
-__pycache__/
-*.pyc
-*.pyo
-.pytest_cache/
-dist/
-build/
-*.egg-info/
+/target
 output/
-~/.onenote_exporter_token.json
 .env
+~/.onenote_exporter_token.json

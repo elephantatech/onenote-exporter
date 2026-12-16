@@ -1,31 +1,38 @@
 # OneNote → Logseq Exporter
 
-Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown, and automatically identify notes worth sharing as a public knowledge base.
+Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown, and automatically identify notes worth sharing as a public knowledge base. Built in Rust with local AI classification via Ollama.
 
 ## Features
 
 - **Full export** — all notebooks, sections, and pages via Microsoft Graph API
-- **Logseq format** — proper `title::`, `tags::`, block-outline structure, and `logseq/config.edn`
-- **Public detection** — heuristic scoring (or Claude AI) flags notes worth sharing publicly
-- **Organized output** — public notes sorted by category (python, devops, git, linux, ai-ml, …)
+- **Logseq format** — `title::` / `tags::` properties, block-outline structure, `logseq/config.edn`
+- **Local AI classification** — uses your local Ollama models (Gemma, Qwen, DeepSeek, …) to identify public-worthy notes — no data leaves your machine
+- **Heuristic fallback** — keyword + structure scoring works without Ollama
+- **Organised output** — public notes sorted by category (python, devops, git, linux, ai-ml, …)
 - **Device code auth** — no web server needed; login with a browser code
 
 ## Quick Start
 
-### 1. Install
+### 1. Build
 
 ```bash
-# Requires Python 3.13+ and uv
+# Requires Rust 1.75+ (https://rustup.rs)
 git clone <this-repo>
 cd onenote_exporter
-uv sync
-uv pip install -e .
+cargo build --release
+# Binary is at: target/release/onenote-export
+```
+
+Or run directly with cargo:
+
+```bash
+cargo run --release -- --help
 ```
 
 ### 2. Export everything
 
 ```bash
-uv run onenote-export export
+cargo run --release -- export
 ```
 
 On first run you'll see a login prompt:
@@ -33,11 +40,11 @@ On first run you'll see a login prompt:
 ```
 Microsoft Login Required
 
-1. Open https://microsoft.com/devicelogin
-2. Enter code: ABCD-EFGH
+  1. Open  https://microsoft.com/devicelogin
+  2. Enter ABCD-EFGH
 ```
 
-After login, the export runs and writes:
+After login the export runs and writes:
 
 ```
 output/
@@ -72,51 +79,65 @@ gh repo create my-knowledge-base --public --push
 
 ```bash
 # List your notebooks first
-uv run onenote-export notebooks
+cargo run --release -- notebooks
 
 # Export only one notebook
-uv run onenote-export export --notebook "Work Notes"
+cargo run --release -- export --notebook "Work Notes"
 
-# Use Claude AI for smarter public detection (needs ANTHROPIC_API_KEY)
-export ANTHROPIC_API_KEY=sk-ant-...
-uv run onenote-export export --use-claude-ai
+# Use local Ollama AI for smarter classification (default model: gemma4:latest)
+cargo run --release -- export --use-ollama
 
-# Preview what would be exported (no files written)
-uv run onenote-export export --dry-run
+# Use a different local model
+cargo run --release -- export --use-ollama --model qwen3.5:9b
+cargo run --release -- export --use-ollama --model deepseek-r1:14b
 
-# Only generate the public notes (skip Logseq output)
-uv run onenote-export export --public-only
+# Custom Ollama server
+cargo run --release -- export --use-ollama --ollama-url http://192.168.1.10:11434
+
+# Preview without writing files
+cargo run --release -- export --dry-run
+
+# Only generate public notes (skip Logseq output)
+cargo run --release -- export --public-only
 
 # Custom output directories
-uv run onenote-export export \
+cargo run --release -- export \
   --logseq-dir ~/Documents/logseq-graph \
   --public-dir ~/projects/knowledge-base
 
-# Log out / clear token
-uv run onenote-export logout
+# Log out / clear saved token
+cargo run --release -- logout
 ```
 
-## How Public Detection Works
+## Local Models (Ollama)
 
-Each note is scored on:
+The `--use-ollama` flag classifies each note using your local LLM — no API keys, no data sent to the cloud.
 
-| Signal | Weight |
-|--------|--------|
-| Public-worthy keywords (how-to, guide, tip, snippet, …) | +0.4 |
-| Contains code blocks | +0.25 |
-| Has section headers (structured) | +0.15 |
-| Substantial word count (200+) | +0.15 |
+| Model | Speed | Quality |
+|-------|-------|---------|
+| `gemma4:latest` (default) | ★★★ | ★★★★★ |
+| `qwen3.5:9b` | ★★★★★ | ★★★★ |
+| `deepseek-r1:14b` | ★★★ | ★★★★★ |
 
-Notes scoring ≥ 0.4 are written to `output/public/`. Notes containing passwords, API keys, personal info, or other private signals are excluded automatically.
+Without `--use-ollama`, a fast keyword + structure heuristic runs instead.
 
-With `--use-claude-ai`, Claude Haiku analyzes each note for semantic public value at low cost (~$0.001/note).
+## Privacy Model
+
+Notes are run through three independent gates before being written to `output/public/`:
+
+| Gate | What it checks | When |
+|------|---------------|------|
+| **1 (keywords)** | Passwords, tokens, API keys, personal terms | Before AI call |
+| **Heuristic floor** | Note must score ≥ 0.4 on its own; AI can only say *no*, never promote | Before AI call |
+| **AI prompt** | Explicit `PRIVATE: yes\|no` field — fail-closed if missing or yes | AI response |
+| **2 (structural PII)** | SSN, email, card numbers, AWS/GitHub/Slack keys, phone numbers | After AI response |
 
 ## Azure App Registration (Optional)
 
-The tool uses the Microsoft Office public client by default, which works for most personal Microsoft accounts. If you hit auth issues or want your own app:
+The tool uses the Microsoft Office public client by default. If you hit auth issues:
 
 1. Go to [portal.azure.com](https://portal.azure.com) → App registrations → New registration
-2. Name: `onenote-exporter`, Account type: **Personal Microsoft accounts only**
+2. Name: `onenote-exporter`, Accounts: **Personal Microsoft accounts only**
 3. Redirect URI: `https://login.microsoftonline.com/common/oauth2/nativeclient`
 4. API permissions: `Notes.Read.All` (delegated)
 5. Set your Client ID:
@@ -128,11 +149,11 @@ export ONENOTE_CLIENT_ID=your-client-id-here
 ## Project Structure
 
 ```
-src/onenote_exporter/
-├── auth.py        # MSAL device code flow
-├── onenote.py     # Graph API client (notebooks/sections/pages)
-├── converter.py   # HTML → Markdown (html2text)
-├── logseq.py      # Logseq page format + file writer
-├── analyzer.py    # Public-worthiness scoring
-└── cli.py         # Click CLI
+src/
+├── main.rs        # CLI (clap) + export orchestration
+├── auth.rs        # MSAL device code flow + 0600 token cache
+├── onenote.rs     # Graph API client (notebooks/sections/pages + pagination)
+├── converter.rs   # HTML → Markdown (html2md + cleanup)
+├── logseq.rs      # Logseq page format + file writer
+└── analyzer.rs    # Heuristic scoring + Ollama AI analysis
 ```
