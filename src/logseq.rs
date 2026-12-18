@@ -31,6 +31,19 @@ pub fn page_filename(page: &Page) -> String {
 }
 
 pub fn render_logseq_page(page: &Page, body: &str) -> String {
+    render_logseq_page_scored(page, body, None, None)
+}
+
+/// Render a Logseq page, optionally embedding AI analysis scores.
+/// `public_confidence` and `category` are stored as page properties so the
+/// Review UI can surface high-confidence candidates without auto-writing them
+/// to the public dir — the user always makes the final call.
+pub fn render_logseq_page_scored(
+    page: &Page,
+    body: &str,
+    public_confidence: Option<f32>,
+    category: Option<&str>,
+) -> String {
     let created = page.created.get(..10).unwrap_or("");
     let modified = page.modified.get(..10).unwrap_or("");
 
@@ -45,6 +58,14 @@ pub fn render_logseq_page(page: &Page, body: &str) -> String {
     }
     if !modified.is_empty() {
         props.push(format!("updated:: [[{}]]", modified));
+    }
+    if let Some(conf) = public_confidence {
+        props.push(format!("public-confidence:: {:.2}", conf));
+    }
+    if let Some(cat) = category {
+        if !cat.is_empty() {
+            props.push(format!("public-category:: {}", cat));
+        }
     }
 
     let blocks = md_to_logseq_blocks(body);
@@ -101,10 +122,24 @@ fn md_to_logseq_blocks(md: &str) -> String {
 }
 
 pub fn write_page(page: &Page, body: &str, graph_dir: &Path) -> Result<PathBuf> {
+    write_page_scored(page, body, graph_dir, None, None)
+}
+
+pub fn write_page_scored(
+    page: &Page,
+    body: &str,
+    graph_dir: &Path,
+    public_confidence: Option<f32>,
+    category: Option<&str>,
+) -> Result<PathBuf> {
     let pages_dir = graph_dir.join("pages");
     std::fs::create_dir_all(&pages_dir)?;
     let path = pages_dir.join(page_filename(page));
-    std::fs::write(&path, render_logseq_page(page, body))?;
+    // Non-destructive: skip if already exported — preserves manual edits.
+    if path.exists() {
+        return Ok(path);
+    }
+    std::fs::write(&path, render_logseq_page_scored(page, body, public_confidence, category))?;
     Ok(path)
 }
 

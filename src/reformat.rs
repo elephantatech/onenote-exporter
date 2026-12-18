@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use tokio::sync::mpsc;
@@ -73,16 +73,29 @@ pub async fn run(
             }).await;
         }
 
-        let updated = match cfg.mode {
-            ReformatMode::Reformat => reformat_note(&content, &http, &cfg.model, &cfg.ollama_url).await,
-            ReformatMode::Explain  => explain_note(&content, &http, &cfg.model, &cfg.ollama_url).await,
+        // dry_run: report what would change without calling the LLM or writing files.
+        if cfg.dry_run {
+            print_diff(&content, &content, &filename); // no changes yet — just list the file
+            continue;
+        }
+
+        // Split Logseq property block from body before sending to the LLM.
+        // Properties must be preserved exactly; the LLM only sees the body.
+        let (props_block, body) = split_props(&content);
+
+        let updated_body = match cfg.mode {
+            ReformatMode::Reformat => reformat_note(body, &http, &cfg.model, &cfg.ollama_url).await,
+            ReformatMode::Explain  => explain_note(body, &http, &cfg.model, &cfg.ollama_url).await,
             ReformatMode::Both     => {
-                let r = reformat_note(&content, &http, &cfg.model, &cfg.ollama_url).await;
+                let r = reformat_note(body, &http, &cfg.model, &cfg.ollama_url).await;
                 explain_note(&r, &http, &cfg.model, &cfg.ollama_url).await
             }
         };
 
-        if !cfg.dry_run && updated != content {
+        // Unconditionally re-prepend the property block so metadata is never lost.
+        let updated = format!("{}{}", props_block, updated_body);
+
+        if updated != content {
             if let Err(e) = std::fs::write(&path, &updated) {
                 eprintln!("  write {}: {}", filename, e);
             }
@@ -157,12 +170,31 @@ async fn explain_note(content: &str, http: &reqwest::Client, model: &str, ollama
 }
 
 fn is_tech_note(content: &str) -> bool {
-    // Contains fenced code blocks or indented code, or common CLI patterns
-    content.contains("```")
-        || content.contains("    $")
-        || content.contains("$ ")
-        || content.contains("--")
-        || content.lines().any(|l| l.starts_with("    ") && !l.trim().is_empty())
+    // Must contain a fenced code block, or a shell prompt inside an indented line.
+    // Deliberately NOT matching bare "--" (too common in prose) or plain "$ " outside code.
+    if content.contains("```") {
+        return true;
+    }
+    // Indented code block: a line that starts with 4+ spaces and contains a shell prompt
+    content.lines().any(|l| l.starts_with("    ") && (l.contains("$ ") || l.contains("# ")))
+}
+
+/// Split a Logseq page into its property block and the rest of the body.
+/// The property block is the leading run of `key:: value` lines (and blank lines
+/// between them). Returns `(props, body)` where `props` already ends with a newline.
+fn split_props(content: &str) -> (&str, &str) {
+    let mut end = 0;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.contains(":: ") || trimmed.ends_with("::") {
+            end += line.len() + 1; // +1 for the newline
+        } else {
+            break;
+        }
+    }
+    // Guard against end overshooting the byte length
+    let end = end.min(content.len());
+    (&content[..end], &content[end..])
 }
 
 async fn call_ollama(

@@ -96,10 +96,9 @@ pub async fn run(
 
                 let md = converter::html_to_markdown(&processed_html);
 
-                if !cfg.dry_run && !cfg.public_only {
-                    logseq::write_page(&page, &md, &cfg.logseq_dir)?;
-                }
-
+                // Run AI analysis to score the note, then save score in Logseq
+                // properties. We never auto-write to public_dir — only an explicit
+                // Approve action in the Review UI does that.
                 let result = if cfg.use_ollama {
                     analyzer::analyze_with_ollama(page, &md, &http, &cfg.model, &cfg.ollama_url).await
                 } else {
@@ -107,10 +106,15 @@ pub async fn run(
                 };
 
                 if result.is_public {
-                    if !cfg.dry_run {
-                        write_public_note(&result, &md, &cfg.public_dir)?;
-                    }
                     public_count += 1;
+                }
+
+                if !cfg.dry_run && !cfg.public_only {
+                    logseq::write_page_scored(
+                        &result.page, &md, &cfg.logseq_dir,
+                        Some(result.confidence),
+                        Some(&result.category),
+                    )?;
                 }
 
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -171,17 +175,28 @@ async fn extract_and_localise_images(
             Err(_) => continue,
         };
 
+        // Read Content-Type before consuming the response body.
+        let ext = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|ct| {
+                let ct = ct.split(';').next().unwrap_or("").trim();
+                match ct {
+                    "image/png"  => Some("png"),
+                    "image/jpeg" => Some("jpg"),
+                    "image/gif"  => Some("gif"),
+                    "image/webp" => Some("webp"),
+                    "image/svg+xml" => Some("svg"),
+                    _ => None,
+                }
+            })
+            .unwrap_or("png");
+
         let bytes = match response.bytes().await {
             Ok(b) => b,
             Err(_) => continue,
         };
-
-        // Guess extension from URL or fallback to png
-        let ext = if url.contains("image/png") || url.ends_with(".png") { "png" }
-                  else if url.contains("image/jpeg") || url.contains("image/jpg") { "jpg" }
-                  else if url.contains("image/gif") { "gif" }
-                  else if url.contains("image/webp") { "webp" }
-                  else { "png" };
 
         let filename = format!("{}.{}", count, ext);
         let local_path = page_assets.join(&filename);
@@ -236,6 +251,24 @@ pub fn write_public_note(
     std::fs::create_dir_all(&cat_dir)?;
 
     let slug = logseq::slugify(&result.page.title);
+    let filename = format!("{}.md", slug);
+
+    // Non-destructive: if this note already exists anywhere under public_dir
+    // (even in a different category folder), skip it — never overwrite an
+    // approved/rewritten note with a fresh auto-export copy.
+    let already_exists = std::fs::read_dir(&canonical_base)
+        .ok()
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                entry.path().is_dir()
+                    && entry.path().join(&filename).exists()
+            })
+        })
+        .unwrap_or(false);
+    if already_exists || cat_dir.join(&filename).exists() {
+        return Ok(());
+    }
+    let dest = cat_dir.join(&filename);
     let created = result.page.created.get(..10).unwrap_or("");
 
     let frontmatter = format!(
@@ -248,7 +281,7 @@ pub fn write_public_note(
         result.confidence,
     );
 
-    std::fs::write(cat_dir.join(format!("{}.md", slug)), format!("{}{}", frontmatter, md))?;
+    std::fs::write(&dest, format!("{}{}", frontmatter, md))?;
     Ok(())
 }
 

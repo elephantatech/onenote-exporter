@@ -18,8 +18,8 @@ pub fn run(
     ollama_url: String,
     port: u16,
 ) -> Result<()> {
-    // Channel to receive the port the server actually bound to.
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<u16>();
+    // Port 0 → OS picks an ephemeral port; eliminates port-squatting risk.
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<(u16, String)>();
 
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -36,7 +36,7 @@ pub fn run(
                 logseq_dir,
                 public_dir,
                 llm,
-                port,
+                0, // bind to port 0 — OS assigns ephemeral port
                 Some(ready_tx),
             )
             .await
@@ -46,12 +46,14 @@ pub fn run(
         });
     });
 
-    // Wait up to 5 s for the server to be ready, then open the window.
-    let bound_port = ready_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap_or(port);
+    // Abort if the server fails to start — never fall back to a default port.
+    let (bound_port, launch_token) = ready_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .map_err(|_| anyhow::anyhow!("Server did not start within 10 seconds"))?;
 
-    let url = format!("http://127.0.0.1:{}", bound_port);
+    // Embed the per-launch token in the URL; the JS stores it and sends it
+    // as X-App-Token on every subsequent fetch().
+    let url = format!("http://127.0.0.1:{}/?t={}", bound_port, launch_token);
 
     let event_loop = EventLoop::new();
 

@@ -58,6 +58,8 @@ struct ReviewState {
     auth_device_code: Option<String>,
     auth_poll_interval: u64,
     auth_expires_at: u64,
+    /// Per-launch secret; checked on every request in desktop mode.
+    app_token: Option<String>,
 }
 
 type SharedState = Arc<Mutex<ReviewState>>;
@@ -77,14 +79,15 @@ pub async fn run(
 }
 
 /// Shared server logic used by both the CLI `review` command and the desktop app.
-/// When `ready_tx` is `Some`, the actual bound port is sent as soon as the server
-/// starts so the caller can open the window to the right URL.
+/// When `ready_tx` is `Some`, `(actual_port, launch_token)` is sent once the
+/// server is ready. The caller must use that token as `X-App-Token` on every
+/// request (via the `?t=` query param on first load in desktop mode).
 pub async fn run_server(
     logseq_dir: PathBuf,
     public_dir: PathBuf,
     llm: LlmConfig,
     port: u16,
-    ready_tx: Option<std::sync::mpsc::Sender<u16>>,
+    ready_tx: Option<std::sync::mpsc::Sender<(u16, String)>>,
 ) -> Result<()> {
     // Load persisted settings and merge with provided defaults
     let llm = load_llm_config(llm);
@@ -100,6 +103,18 @@ pub async fn run_server(
         println!("  Model: {} ({})", llm.model, format!("{:?}", llm.provider).to_lowercase());
     }
 
+    // Generate a 256-bit per-launch token from the OS CSPRNG for desktop mode.
+    let app_token: Option<String> = if ready_tx.is_some() {
+        let mut buf = [0u8; 32];
+        getrandom::getrandom(&mut buf).expect("OS RNG unavailable");
+        Some(buf.iter().map(|b| format!("{:02x}", b)).collect())
+    } else {
+        None
+    };
+    // Clones for the middleware closure and the ready signal (the original goes into ReviewState).
+    let token_for_guard = app_token.clone();
+    let token_for_ready = app_token.clone();
+
     let state = Arc::new(Mutex::new(ReviewState {
         notes,
         public_dir: public_dir.clone(),
@@ -110,6 +125,7 @@ pub async fn run_server(
         auth_device_code: None,
         auth_poll_interval: 5,
         auth_expires_at: 0,
+        app_token: app_token.clone(),
     }));
 
     let app = Router::new()
@@ -118,6 +134,7 @@ pub async fn run_server(
         .route("/api/notes", get(list_notes))
         .route("/api/notes/{id}", get(get_note))
         .route("/api/notes/{id}/rewrite", post(rewrite_note))
+        .route("/api/notes/reset-all", post(reset_all_notes))
         .route("/api/notes/{id}/approve", post(approve_note))
         .route("/api/notes/{id}/reject", post(reject_note))
         .route("/api/notes/{id}/reset", post(reset_note))
@@ -129,16 +146,20 @@ pub async fn run_server(
         .route("/api/reformat/start", post(reformat_start))
         .route("/api/settings", get(get_settings).post(save_settings))
         .route("/api/open-folder", get(open_folder))
+        .route("/api/open-url", get(open_url))
         .route("/api/llm-test", get(llm_test))
-        .layer(axum_mw::from_fn(move |req, next| host_guard(req, next, port)))
         .with_state(state);
 
+    // Bind first so we know the actual port before building the host-guard middleware.
     let addr = format!("127.0.0.1:{}", port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let actual_port = listener.local_addr()?.port();
 
+    let app = app
+        .layer(axum_mw::from_fn(move |req, next| host_guard(req, next, actual_port, token_for_guard.clone())));
+
     if let Some(tx) = ready_tx {
-        let _ = tx.send(actual_port);
+        let _ = tx.send((actual_port, token_for_ready.unwrap_or_default()));
     } else {
         let url = format!("http://127.0.0.1:{}", actual_port);
         println!("\n  \x1b[32m→\x1b[0m Review UI: \x1b[1m{}\x1b[0m", url);
@@ -281,6 +302,7 @@ async fn host_guard(
     req: Request<axum::body::Body>,
     next: Next,
     port: u16,
+    app_token: Option<String>,
 ) -> impl IntoResponse {
     let allowed_hosts = [
         format!("localhost:{}", port),
@@ -310,6 +332,34 @@ async fn host_guard(
             }
         }
         // Origin absent → non-browser or same-origin form; Host check above suffices.
+    }
+
+    // Desktop mode: every request must carry the per-launch token so a rogue
+    // local process that guesses the ephemeral port cannot call the API.
+    // Headers are preferred; SSE streams fall back to the `?t=` query param.
+    if let Some(expected) = &app_token {
+        let header_val = req
+            .headers()
+            .get("x-app-token")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+        let query_val = req.uri().query().and_then(|q| {
+            q.split('&').find_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                if k == "t" { Some(v.to_string()) } else { None }
+            })
+        });
+        let provided = if !header_val.is_empty() {
+            header_val.to_string()
+        } else {
+            query_val.unwrap_or_default()
+        };
+        // Constant-time comparison to prevent timing side-channels.
+        if provided.len() != expected.len()
+            || provided.bytes().zip(expected.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) != 0
+        {
+            return (StatusCode::FORBIDDEN, "missing or invalid app token").into_response();
+        }
     }
 
     next.run(req).await.into_response()
@@ -620,6 +670,18 @@ async fn reset_note(
     }
 }
 
+async fn reset_all_notes(
+    State(state): State<SharedState>,
+) -> impl IntoResponse {
+    let mut lock = state.lock().await;
+    for note in lock.notes.iter_mut() {
+        note.current_md = note.original_md.clone();
+        note.status = NoteStatus::Pending;
+    }
+    let count = lock.notes.len();
+    (StatusCode::OK, Json(serde_json::json!({"ok": true, "reset": count}))).into_response()
+}
+
 // ── Workflow handlers ─────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -846,8 +908,12 @@ async fn reformat_start(State(state): State<SharedState>) -> impl IntoResponse {
             let _ = tx.send(serde_json::json!({"type":"error","message":e.to_string()}).to_string()).await;
         }
 
+        // Reload notes from disk so the Review UI reflects reformatted content.
         let mut lock = state_clone.lock().await;
         lock.reformat_running = false;
+        if let Ok(refreshed) = load_notes(&lock.logseq_dir.clone(), &lock.public_dir.clone(), &lock.llm.model.clone()) {
+            lock.notes = refreshed;
+        }
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
@@ -992,6 +1058,25 @@ async fn open_folder(
 
     // macOS: open in Finder
     let _ = std::process::Command::new("open").arg(&requested).spawn();
+    (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct OpenUrlQuery { url: String }
+
+async fn open_url(
+    axum::extract::Query(params): axum::extract::Query<OpenUrlQuery>,
+) -> impl IntoResponse {
+    // Allowlist: only Microsoft login/device-code URLs
+    let allowed = params.url.starts_with("https://microsoft.com/devicelogin")
+        || params.url.starts_with("https://www.microsoft.com/devicelogin")
+        || params.url.starts_with("https://microsoft.com/link")
+        || params.url.starts_with("https://www.microsoft.com/link")
+        || params.url.starts_with("https://login.microsoftonline.com/");
+    if !allowed {
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "url not allowed"}))).into_response();
+    }
+    let _ = open::that(&params.url);
     (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
 }
 

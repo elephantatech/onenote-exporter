@@ -168,7 +168,6 @@
     <button class="nav-btn active" data-panel="auth" title="Authentication">🔑<span class="dot" id="dot-auth"></span></button>
     <button class="nav-btn" data-panel="export" title="Export Notes">📥<span class="dot" id="dot-export"></span></button>
     <button class="nav-btn" data-panel="review" title="Review Notes">📝<span class="dot" id="dot-review"></span></button>
-    <button class="nav-btn" data-panel="reformat" title="Reformat Notes">🔧</button>
     <div id="nav-spacer"></div>
     <button class="nav-btn" data-panel="settings" title="Settings">⚙</button>
   </nav>
@@ -200,9 +199,17 @@
           </div>
           <div id="auth-code-wrap" style="display:none">
             <div class="code-box">
-              <div class="label">Go to this URL and enter the code:</div>
-              <div class="code" id="auth-code">——</div>
-              <div class="url"><a id="auth-url" href="#" target="_blank" rel="noopener">microsoft.com/link</a></div>
+              <div class="label">Step 1 — Copy this code:</div>
+              <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+                <div class="code" id="auth-code" style="flex:1;font-size:28px;letter-spacing:4px">——</div>
+                <button class="btn-muted" onclick="copyAuthCode()" style="font-size:12px;padding:6px 10px">📋 Copy</button>
+              </div>
+              <div class="label" style="margin-top:10px">Step 2 — Open this URL in your browser:</div>
+              <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+                <code id="auth-url-text" style="flex:1;font-size:13px;color:var(--accent);word-break:break-all">https://microsoft.com/link</code>
+                <button class="btn-muted" onclick="copyAuthUrl()" style="font-size:12px;padding:6px 10px">📋 Copy</button>
+                <button class="btn-primary" onclick="openAuthUrl()" style="font-size:12px;padding:6px 10px">🌐 Open</button>
+              </div>
             </div>
             <div class="countdown" id="auth-countdown"></div>
             <p class="status-msg" id="auth-poll-msg" style="text-align:center;margin-top:8px"></p>
@@ -228,7 +235,14 @@
     <div class="panel" id="panel-review">
       <div id="review-inner">
         <aside id="sidebar">
-          <div id="sidebar-hdr">Notes <span id="rev-counter" style="float:right"></span></div>
+          <div id="sidebar-hdr">Notes <span id="rev-counter" style="float:right"></span>
+            <button onclick="showResetConfirm()" class="btn-muted" style="font-size:11px;padding:2px 7px;float:right;margin-right:6px" title="Reset all note statuses to Pending">↺ Reset All</button>
+          </div>
+          <div id="reset-confirm" style="display:none;padding:8px 10px;background:var(--surface2);border-bottom:1px solid var(--border);font-size:12px">
+            <span style="color:var(--text)">Reset all statuses to Pending?</span>
+            <button onclick="resetAllNotes()" class="btn-red" style="font-size:11px;padding:2px 8px;margin-left:8px">Yes, Reset All</button>
+            <button onclick="hideResetConfirm()" class="btn-muted" style="font-size:11px;padding:2px 8px;margin-left:4px">Cancel</button>
+          </div>
           <div id="note-list"><div style="padding:20px;color:var(--text2)">No notes loaded yet.</div></div>
         </aside>
         <div id="review-main">
@@ -250,39 +264,38 @@
               <input id="model-input" type="text" value="gemma4:latest" title="Ollama model" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;width:180px">
               <span id="rev-progress" class="status-msg"></span>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
 
-    <!-- ── Reformat Panel ── -->
-    <div class="panel" id="panel-reformat">
-      <div class="panel-header"><h2>🔧 Reformat Notes</h2></div>
-      <div class="panel-body">
-        <div class="reformat-card">
-          <h3>Mode</h3>
-          <div class="radio-group" id="reformat-mode">
-            <div class="radio-opt selected" data-mode="reformat">
-              <div class="title">Reformat</div>
-              <div class="desc">Fix structure, normalize bullets, add code language tags</div>
-            </div>
-            <div class="radio-opt" data-mode="explain">
-              <div class="title">Explain</div>
-              <div class="desc">Add explanations under shell commands and CLI flags</div>
-            </div>
-            <div class="radio-opt" data-mode="both">
-              <div class="title">Both</div>
-              <div class="desc">Reformat first, then add explanations</div>
+            <!-- ── Reformat section (collapsed by default) ── -->
+            <div id="reformat-section">
+              <button id="reformat-toggle" class="btn-muted" onclick="toggleReformat()" style="width:100%;text-align:left;font-size:12px;padding:6px 10px;border-radius:var(--radius);margin-top:4px">
+                🔧 Bulk Reformat / Explain Notes ▸
+              </button>
+              <div id="reformat-body" style="display:none;padding:12px;background:var(--surface2);border-radius:var(--radius);margin-top:4px">
+                <div class="radio-group" id="reformat-mode" style="margin-bottom:12px">
+                  <div class="radio-opt selected" data-mode="reformat">
+                    <div class="title">Reformat</div>
+                    <div class="desc">Fix structure, normalize bullets, add code language tags</div>
+                  </div>
+                  <div class="radio-opt" data-mode="explain">
+                    <div class="title">Explain</div>
+                    <div class="desc">Add explanations under shell commands and CLI flags</div>
+                  </div>
+                  <div class="radio-opt" data-mode="both">
+                    <div class="title">Both</div>
+                    <div class="desc">Reformat first, then add explanations</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+                  <button class="btn-primary" id="btn-reformat" onclick="startReformat()">▶ Run Reformat</button>
+                  <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+                    <input type="checkbox" id="reformat-dryrun"> Dry run (preview only)
+                  </label>
+                </div>
+                <div class="progress-bar-wrap"><div class="progress-bar-fill" id="reformat-progress" style="width:0%"></div></div>
+                <div class="log-box" id="reformat-log" style="max-height:150px"><div style="color:var(--text2)">Reformat log will appear here…</div></div>
+              </div>
             </div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
-            <button class="btn-primary" id="btn-reformat" onclick="startReformat()">▶ Run Reformat</button>
-            <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
-              <input type="checkbox" id="reformat-dryrun"> Dry run (preview only)
-            </label>
-          </div>
-          <div class="progress-bar-wrap"><div class="progress-bar-fill" id="reformat-progress" style="width:0%"></div></div>
-          <div class="log-box" id="reformat-log"><div style="color:var(--text2)">Reformat log will appear here…</div></div>
         </div>
       </div>
     </div>
@@ -429,6 +442,18 @@
 (function() {
 'use strict';
 
+// ── Per-launch security token ───────────────────────────────────────────────
+// Desktop mode: the server embeds ?t=<token> in the initial URL.
+// We read it once, then send it as X-App-Token on every fetch().
+const _appToken = new URLSearchParams(window.location.search).get('t') || '';
+
+// Wrapper so every API call carries the token automatically.
+function apiFetch(url, opts) {
+  opts = opts || {};
+  opts.headers = Object.assign({'X-App-Token': _appToken}, opts.headers || {});
+  return fetch(url, opts);
+}
+
 // ── State ──────────────────────────────────────────────────────────────────
 let notes = [];
 let currentId = null;
@@ -458,14 +483,13 @@ async function startAuth() {
   document.getElementById('btn-connect').textContent = 'Starting…';
 
   try {
-    const r = await fetch('/api/auth/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const r = await apiFetch('/api/auth/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Failed to start auth');
 
     document.getElementById('auth-code').textContent = d.user_code;
-    const urlEl = document.getElementById('auth-url');
-    urlEl.textContent = d.verification_uri;
-    urlEl.href = d.verification_uri;
+    _authUrlCurrent = d.verification_uri;
+    document.getElementById('auth-url-text').textContent = d.verification_uri;
     document.getElementById('auth-code-wrap').style.display = 'block';
     document.getElementById('btn-connect').style.display = 'none';
 
@@ -492,7 +516,7 @@ function pollAuth() {
   const msgEl = document.getElementById('auth-poll-msg');
   msgEl.textContent = 'Waiting for sign-in…';
 
-  const es = new EventSource('/api/auth/poll');
+  const es = new EventSource('/api/auth/poll?t=' + encodeURIComponent(_appToken));
   authPollReader = es;
 
   es.onmessage = (e) => {
@@ -544,12 +568,12 @@ async function startExport() {
   document.getElementById('export-progress').style.width = '0%';
   exportLogLines = 0;
 
-  const es = new EventSource('/api/export/start');
+  const es = new EventSource('/api/export/start?t=' + encodeURIComponent(_appToken));
   // SSE on POST isn't supported by EventSource — use fetch instead
   es.close();
 
   try {
-    const resp = await fetch('/api/export/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const resp = await apiFetch('/api/export/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if (!resp.ok) {
       const d = await resp.json();
       throw new Error(d.error || 'Export failed');
@@ -640,7 +664,7 @@ function renderSidebar() {
 
 async function loadNotes() {
   try {
-    const r = await fetch('/api/notes');
+    const r = await apiFetch('/api/notes');
     notes = await r.json();
     renderSidebar();
     updateRevProgress();
@@ -654,7 +678,7 @@ async function selectNote(id) {
   if (isStreaming) return;
   currentId = id;
   try {
-    const r = await fetch(`/api/notes/${id}`);
+    const r = await apiFetch(`/api/notes/${id}`);
     const note = await r.json();
     renderPreview(note.current_md);
     document.getElementById('info-title').textContent = note.title;
@@ -724,7 +748,7 @@ async function rewrite() {
   renderPreview('',true);
   let accumulated='',buffer='';
   try {
-    const resp = await fetch(`/api/notes/${currentId}/rewrite`,{
+    const resp = await apiFetch(`/api/notes/${currentId}/rewrite`,{
       method:'POST',headers:{'Content-Type':'application/json'},
       body: JSON.stringify({prompt,model})
     });
@@ -753,7 +777,7 @@ async function rewrite() {
 async function postAction(action) {
   if(currentId===null) return;
   try {
-    const r=await fetch(`/api/notes/${currentId}/${action}`,{method:'POST'});
+    const r=await apiFetch(`/api/notes/${currentId}/${action}`,{method:'POST'});
     const d=await r.json();
     if(!r.ok){setRevStatus(d.error||'Error','var(--red)');return;}
     const note=notes.find(n=>n.id===currentId);
@@ -829,7 +853,7 @@ async function startReformat() {
   document.getElementById('reformat-progress').style.width = '0%';
   reformatLogLines = 0;
   try {
-    const resp = await fetch('/api/reformat/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const resp = await apiFetch('/api/reformat/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!resp.ok){const d=await resp.json();throw new Error(d.error||'Failed');}
     const reader=resp.body.getReader();
     const dec=new TextDecoder();
@@ -847,8 +871,10 @@ async function startReformat() {
             appendReformatLog(`[${d.count}/${d.total}] ${d.file}`);
             document.getElementById('reformat-progress').style.width=(d.count/d.total*100)+'%';
           } else if(d.type==='done'){
-            appendReformatLog(`✓ Processed ${d.processed} notes`,'done');
+            appendReformatLog(`✓ Processed ${d.processed} notes — reloading…`,'done');
             document.getElementById('btn-reformat').disabled=false;
+            await loadNotes();
+            appendReformatLog('Notes reloaded with updated content.','done');
           } else if(d.type==='error'){
             appendReformatLog('Error: '+d.message,'err');
             document.getElementById('btn-reformat').disabled=false;
@@ -878,7 +904,7 @@ function onProviderChange(val) {
 
 async function loadSettings() {
   try {
-    const r = await fetch('/api/settings');
+    const r = await apiFetch('/api/settings');
     const d = await r.json();
     const provider = d.provider || 'ollama';
     document.getElementById('set-provider').value = provider;
@@ -944,7 +970,7 @@ function getSettingsBody() {
 async function saveSettings() {
   const body = getSettingsBody();
   try {
-    const r = await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const r = await apiFetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const msg = document.getElementById('settings-msg');
     if(r.ok){msg.textContent='✓ Saved';msg.style.color='var(--green)';}
     else{msg.textContent='Save failed';msg.style.color='var(--red)';}
@@ -958,7 +984,7 @@ async function testLlmConnection() {
   el.textContent = 'Testing…';
   el.style.display = 'inline-block';
   try {
-    const r = await fetch('/api/llm-test');
+    const r = await apiFetch('/api/llm-test');
     const d = await r.json();
     if (d.ok) {
       const models = d.models && d.models.length ? ' — ' + d.models.slice(0,5).join(', ') + (d.models.length > 5 ? '…' : '') : '';
@@ -977,10 +1003,10 @@ async function testLlmConnection() {
 // ── Toolbar ────────────────────────────────────────────────────────────────
 async function tbOpenFolder(which) {
   try {
-    const r = await fetch('/api/settings');
+    const r = await apiFetch('/api/settings');
     const d = await r.json();
     const path = which === 'public' ? d.public_dir : d.logseq_dir;
-    await fetch('/api/open-folder?path=' + encodeURIComponent(path));
+    await apiFetch('/api/open-folder?path=' + encodeURIComponent(path));
   } catch {}
 }
 
@@ -999,7 +1025,7 @@ async function tbRerunExport() {
 // ── Startup ─────────────────────────────────────────────────────────────────
 async function checkStatusAndNavigate() {
   try {
-    const r = await fetch('/api/status');
+    const r = await apiFetch('/api/status');
     const d = await r.json();
 
     // Update auth indicator
@@ -1028,7 +1054,59 @@ async function checkStatusAndNavigate() {
   } catch {}
 }
 
+let _authUrlCurrent = '';
+
+function copyAuthCode() {
+  const code = document.getElementById('auth-code').textContent.trim();
+  navigator.clipboard.writeText(code).catch(() => {});
+  const btn = event.target;
+  btn.textContent = '✓ Copied'; setTimeout(() => btn.textContent = '📋 Copy', 1500);
+}
+function copyAuthUrl() {
+  navigator.clipboard.writeText(_authUrlCurrent).catch(() => {});
+  const btn = event.target;
+  btn.textContent = '✓ Copied'; setTimeout(() => btn.textContent = '📋 Copy', 1500);
+}
+function openAuthUrl() {
+  if (_authUrlCurrent) apiFetch('/api/open-url?url=' + encodeURIComponent(_authUrlCurrent));
+}
+
+function showResetConfirm() {
+  document.getElementById('reset-confirm').style.display = 'block';
+}
+function hideResetConfirm() {
+  document.getElementById('reset-confirm').style.display = 'none';
+}
+async function resetAllNotes() {
+  hideResetConfirm();
+  setRevStatus('Resetting…', 'var(--accent)');
+  try {
+    await apiFetch('/api/notes/reset-all', {method:'POST'});
+    await loadNotes();
+    setRevStatus('All statuses reset to Pending', 'var(--accent)');
+  } catch(e) {
+    setRevStatus('Reset failed: '+e.message, 'var(--red)');
+  }
+}
+
+function toggleReformat() {
+  const body = document.getElementById('reformat-body');
+  const btn  = document.getElementById('reformat-toggle');
+  const open = body.style.display === 'none';
+  body.style.display = open ? 'block' : 'none';
+  btn.textContent = (open ? '🔧 Bulk Reformat / Explain Notes ▾' : '🔧 Bulk Reformat / Explain Notes ▸');
+}
+
 checkStatusAndNavigate();
+
+// Expose functions called from inline onclick attributes to global scope
+Object.assign(window, {
+  startAuth, switchPanel, startExport, startReformat, saveSettings,
+  testLlmConnection, switchSettingsTab, onProviderChange,
+  tbOpenFolder, tbRerunExport, toggleReformat,
+  copyAuthCode, copyAuthUrl, openAuthUrl,
+  resetAllNotes, showResetConfirm, hideResetConfirm,
+});
 })();
 </script>
 </body>
