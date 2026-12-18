@@ -55,6 +55,9 @@ struct ReviewState {
     llm: LlmConfig,
     export_running: bool,
     reformat_running: bool,
+    bulk_rewrite_running: bool,
+    bulk_rewrite_paused: bool,
+    bulk_rewrite_cancel: bool,
     auth_device_code: Option<String>,
     auth_poll_interval: u64,
     auth_expires_at: u64,
@@ -122,6 +125,9 @@ pub async fn run_server(
         llm,
         export_running: false,
         reformat_running: false,
+        bulk_rewrite_running: false,
+        bulk_rewrite_paused: false,
+        bulk_rewrite_cancel: false,
         auth_device_code: None,
         auth_poll_interval: 5,
         auth_expires_at: 0,
@@ -130,11 +136,16 @@ pub async fn run_server(
 
     let app = Router::new()
         .route("/", get(serve_ui))
-        // Existing review routes
+        // Static note routes BEFORE {id} wildcard so axum prefers them
+        .route("/api/notes/reset-all", post(reset_all_notes))
+        .route("/api/notes/bulk-rewrite", post(bulk_rewrite_start))
+        .route("/api/notes/bulk-rewrite/pause", post(bulk_rewrite_pause))
+        .route("/api/notes/bulk-rewrite/resume", post(bulk_rewrite_resume))
+        .route("/api/notes/bulk-rewrite/cancel", post(bulk_rewrite_cancel))
+        // Parameterised note routes
         .route("/api/notes", get(list_notes))
         .route("/api/notes/{id}", get(get_note))
         .route("/api/notes/{id}/rewrite", post(rewrite_note))
-        .route("/api/notes/reset-all", post(reset_all_notes))
         .route("/api/notes/{id}/approve", post(approve_note))
         .route("/api/notes/{id}/reject", post(reject_note))
         .route("/api/notes/{id}/reset", post(reset_note))
@@ -559,6 +570,240 @@ async fn rewrite_note(
         axum::response::sse::KeepAlive::new()
             .interval(std::time::Duration::from_secs(15))
     ))
+}
+
+// ── Bulk Rewrite ──────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct BulkRewriteRequest {
+    note_ids: Vec<usize>,
+    prompt: String,
+    model: Option<String>,
+    #[serde(default = "default_true")]
+    skip_approved: bool,
+    #[serde(default = "default_true")]
+    skip_rejected: bool,
+}
+
+fn default_true() -> bool { true }
+
+async fn bulk_rewrite_start(
+    State(state): State<SharedState>,
+    Json(body): Json<BulkRewriteRequest>,
+) -> impl IntoResponse {
+    {
+        let lock = state.lock().await;
+        if lock.bulk_rewrite_running {
+            return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "bulk rewrite already running"}))));
+        }
+    }
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(256);
+    let stream = ReceiverStream::new(rx);
+    let sse_stream = TokioStreamExt::map(stream, |d| Ok::<Event, std::convert::Infallible>(Event::default().data(d)));
+
+    let state_clone = Arc::clone(&state);
+    let prompt = body.prompt;
+    let requested_ids = body.note_ids;
+    let model_override = body.model;
+    let skip_approved = body.skip_approved;
+    let skip_rejected = body.skip_rejected;
+
+    tokio::spawn(async move {
+        // Mark running
+        {
+            let mut lock = state_clone.lock().await;
+            lock.bulk_rewrite_running = true;
+            lock.bulk_rewrite_paused = false;
+            lock.bulk_rewrite_cancel = false;
+        }
+
+        // Collect the notes to process
+        let (note_ids, llm, model) = {
+            let lock = state_clone.lock().await;
+            let mut ids: Vec<usize> = if requested_ids.is_empty() {
+                lock.notes.iter().map(|n| n.id).collect()
+            } else {
+                requested_ids.clone()
+            };
+            // Apply skip filters
+            ids.retain(|id| {
+                if let Some(n) = lock.notes.iter().find(|n| n.id == *id) {
+                    if skip_approved && n.status == NoteStatus::Approved { return false; }
+                    if skip_rejected && n.status == NoteStatus::Rejected { return false; }
+                }
+                true
+            });
+            let m = body_model_or_default(&lock.llm, &model_override);
+            (ids, lock.llm.clone(), m)
+        };
+
+        let total = note_ids.len();
+        let _ = tx.send(serde_json::json!({"type":"start","total":total}).to_string()).await;
+
+        let http = reqwest::Client::new();
+        let mut completed: usize = 0;
+        let mut was_paused = false;
+
+        for (index, note_id) in note_ids.iter().enumerate() {
+            // Cancel check
+            if state_clone.lock().await.bulk_rewrite_cancel {
+                let _ = tx.send(serde_json::json!({"type":"cancelled","completed":completed,"total":total}).to_string()).await;
+                break;
+            }
+
+            // Pause loop
+            loop {
+                let paused = state_clone.lock().await.bulk_rewrite_paused;
+                if !paused { break; }
+                if !was_paused {
+                    let _ = tx.send(serde_json::json!({"type":"paused","completed":completed,"total":total}).to_string()).await;
+                    was_paused = true;
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+            }
+            if was_paused {
+                let _ = tx.send(serde_json::json!({"type":"resumed"}).to_string()).await;
+                was_paused = false;
+            }
+
+            // Get note data
+            let (original_md, current_md, title) = {
+                let lock = state_clone.lock().await;
+                match lock.notes.iter().find(|n| n.id == *note_id) {
+                    Some(n) => (n.original_md.clone(), n.current_md.clone(), n.title.clone()),
+                    None => continue,
+                }
+            };
+
+            let _ = tx.send(serde_json::json!({
+                "type": "start_note", "id": note_id, "title": title,
+                "index": index + 1, "total": total
+            }).to_string()).await;
+
+            // Build prompt content
+            let user_content = if original_md != current_md {
+                format!(
+                    "Title: {}\n\nOriginal version:\n{}\n\n---\nCurrent version:\n{}\n\n---\nInstruction: {}",
+                    title, original_md, current_md, prompt
+                )
+            } else {
+                format!("Title: {}\n\n{}\n\n---\nInstruction: {}", title, current_md, prompt)
+            };
+
+            let req = ChatRequest {
+                model: model.clone(),
+                stream: true,
+                num_ctx: llm.num_ctx,
+                messages: vec![
+                    OllamaMsg {
+                        role: "system".to_string(),
+                        content: "You are a technical writer improving a knowledge-base article. \
+                                  Output ONLY the improved Markdown content — no preamble, no commentary, \
+                                  no code fences around the whole output. Preserve the article structure.".to_string(),
+                    },
+                    OllamaMsg {
+                        role: "user".to_string(),
+                        content: user_content,
+                    },
+                ],
+            };
+
+            let mut request_builder = http
+                .post(llm.chat_url())
+                .json(&req)
+                .timeout(std::time::Duration::from_secs(300));
+            if let Some(key) = &llm.api_key {
+                request_builder = request_builder.header("Authorization", format!("Bearer {}", key));
+            }
+
+            let resp = match request_builder.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = tx.send(serde_json::json!({"type":"error","message":e.to_string(),"note_title":title}).to_string()).await;
+                    continue;
+                }
+            };
+
+            let mut accumulated = String::new();
+            let mut bytes_stream = resp.bytes_stream();
+            let mut line_buf = String::new();
+
+            'stream: while let Some(chunk) = FuturesStreamExt::next(&mut bytes_stream).await {
+                let chunk = match chunk {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = tx.send(serde_json::json!({"type":"error","message":e.to_string(),"note_title":title}).to_string()).await;
+                        break 'stream;
+                    }
+                };
+                line_buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = line_buf.find('\n') {
+                    let line = line_buf[..pos].trim().to_string();
+                    line_buf = line_buf[pos + 1..].to_string();
+                    if line.is_empty() { continue; }
+                    if let Ok(chunk_data) = serde_json::from_str::<ChatStreamChunk>(&line) {
+                        if let Some(msg) = &chunk_data.message {
+                            if let Some(token) = &msg.content {
+                                if !token.is_empty() {
+                                    accumulated.push_str(token);
+                                    let _ = tx.send(serde_json::json!({"type":"token","id":note_id,"token":token}).to_string()).await;
+                                }
+                            }
+                        }
+                        if chunk_data.done { break 'stream; }
+                    }
+                }
+            }
+
+            if accumulated.trim().is_empty() {
+                let _ = tx.send(serde_json::json!({
+                    "type": "skip_note", "id": note_id, "reason": "empty response"
+                }).to_string()).await;
+            } else {
+                {
+                    let mut lock = state_clone.lock().await;
+                    if let Some(note) = lock.notes.iter_mut().find(|n| n.id == *note_id) {
+                        note.current_md = accumulated;
+                    }
+                }
+                completed += 1;
+                let _ = tx.send(serde_json::json!({
+                    "type": "done_note", "id": note_id, "title": title,
+                    "index": index + 1, "total": total
+                }).to_string()).await;
+            }
+        }
+
+        {
+            let mut lock = state_clone.lock().await;
+            lock.bulk_rewrite_running = false;
+        }
+        let _ = tx.send(serde_json::json!({"type":"done","completed":completed,"total":total}).to_string()).await;
+    });
+
+    Ok(Sse::new(sse_stream).keep_alive(
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))
+    ))
+}
+
+fn body_model_or_default(llm: &LlmConfig, model_override: &Option<String>) -> String {
+    model_override.clone().unwrap_or_else(|| llm.model.clone())
+}
+
+async fn bulk_rewrite_pause(State(state): State<SharedState>) -> impl IntoResponse {
+    state.lock().await.bulk_rewrite_paused = true;
+    Json(serde_json::json!({"ok": true}))
+}
+
+async fn bulk_rewrite_resume(State(state): State<SharedState>) -> impl IntoResponse {
+    state.lock().await.bulk_rewrite_paused = false;
+    Json(serde_json::json!({"ok": true}))
+}
+
+async fn bulk_rewrite_cancel(State(state): State<SharedState>) -> impl IntoResponse {
+    state.lock().await.bulk_rewrite_cancel = true;
+    Json(serde_json::json!({"ok": true}))
 }
 
 async fn approve_note(

@@ -83,6 +83,8 @@
   .note-item{padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .1s}
   .note-item:hover{background:var(--surface2)}
   .note-item.selected{background:var(--accent2);border-left:3px solid var(--accent)}
+  .note-item.bulk-selected{background:rgba(99,102,241,.18);border-left:3px solid #818cf8}
+  .note-item .bulk-cb{margin-right:8px;cursor:pointer;accent-color:var(--accent);flex-shrink:0}
   .note-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}
   .note-nb{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .note-badges{display:flex;gap:6px;margin-top:4px;align-items:center}
@@ -254,6 +256,12 @@
               <button class="filter-btn" data-filter="Approved" onclick="setFilter('Approved',this)">Approved</button>
               <button class="filter-btn" data-filter="Rejected" onclick="setFilter('Rejected',this)">Rejected</button>
               <button onclick="showResetConfirm()" class="filter-btn" title="Reset all note statuses to Pending" style="flex:0;padding:4px 8px;color:var(--text2)">↺</button>
+              <button id="btn-select-mode" onclick="toggleSelectMode()" class="filter-btn" title="Toggle multi-select for bulk rewrite" style="flex:0;padding:4px 8px">☐ Select</button>
+            </div>
+            <div id="select-actions" style="display:none;padding:4px 8px 6px;border-bottom:1px solid var(--border);display:none;gap:6px;align-items:center;font-size:12px">
+              <button onclick="selectAll()" class="btn-muted" style="font-size:11px;padding:2px 7px">All</button>
+              <button onclick="deselectAll()" class="btn-muted" style="font-size:11px;padding:2px 7px">None</button>
+              <span id="select-count" style="color:var(--text2);flex:1;text-align:right">0 selected</span>
             </div>
           </div>
           <div id="sidebar-count"></div>
@@ -288,6 +296,41 @@
               <span><kbd>x</kbd> reject</span>
               <span><kbd>r</kbd> focus prompt</span>
               <span><kbd>↵</kbd> rewrite</span>
+            </div>
+
+            <!-- ── Bulk Rewrite section (collapsed by default) ── -->
+            <div id="bulk-rewrite-section">
+              <button id="bulk-rewrite-toggle" class="btn-muted" onclick="toggleBulkRewrite()" style="width:100%;text-align:left;font-size:12px;padding:6px 10px;border-radius:var(--radius);margin-top:4px">
+                ✍ Bulk Rewrite Notes ▸
+              </button>
+              <div id="bulk-rewrite-body" style="display:none;padding:12px;background:var(--surface2);border-radius:var(--radius);margin-top:4px">
+                <textarea id="bulk-prompt" placeholder="Bulk rewrite prompt — e.g. 'improve clarity and structure' or 'convert passive voice to active'…" style="width:100%;min-height:64px;resize:vertical;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:8px;font-size:13px;box-sizing:border-box;margin-bottom:10px"></textarea>
+                <div style="display:flex;gap:12px;margin-bottom:10px;font-size:13px">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                    <input type="checkbox" id="bulk-skip-approved" checked> Skip Approved
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                    <input type="checkbox" id="bulk-skip-rejected" checked> Skip Rejected
+                  </label>
+                </div>
+                <div id="bulk-controls-idle" style="display:flex;gap:8px;align-items:center">
+                  <button class="btn-primary" onclick="startBulkRewrite()">▶ Run Bulk Rewrite</button>
+                  <span id="bulk-scope-hint" style="font-size:12px;color:var(--text2)">Select notes in sidebar, or leave unselected to rewrite all</span>
+                </div>
+                <div id="bulk-controls-running" style="display:none;gap:8px;align-items:center">
+                  <button class="btn-muted" id="btn-bulk-pause" onclick="pauseBulkRewrite()">⏸ Pause</button>
+                  <button class="btn-muted" id="btn-bulk-resume" onclick="resumeBulkRewrite()" style="display:none">▶ Resume</button>
+                  <button class="btn-red" onclick="cancelBulkRewrite()">✗ Cancel</button>
+                  <span id="bulk-status-msg" style="font-size:12px;color:var(--text2)"></span>
+                </div>
+                <div id="bulk-confirm" style="display:none;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px;font-size:13px">
+                  <span id="bulk-confirm-msg"></span>
+                  <button onclick="confirmBulkRewrite()" class="btn-primary" style="font-size:12px;padding:3px 10px;margin-left:10px">Yes, Run</button>
+                  <button onclick="cancelBulkConfirm()" class="btn-muted" style="font-size:12px;padding:3px 10px;margin-left:4px">Cancel</button>
+                </div>
+                <div class="progress-bar-wrap" style="margin-top:8px"><div class="progress-bar-fill" id="bulk-progress" style="width:0%"></div></div>
+                <div class="log-box" id="bulk-log" style="max-height:160px;margin-top:6px"><div style="color:var(--text2)">Bulk rewrite log will appear here…</div></div>
+              </div>
             </div>
 
             <!-- ── Reformat section (collapsed by default) ── -->
@@ -487,6 +530,10 @@ let selectedReformatMode = 'reformat';
 let activeFilter = 'all';
 let authPollReader = null;
 let exportLogLines = 0;
+let selectMode = false;
+let selectedIds = new Set();
+let bulkRunning = false;
+let bulkPaused = false;
 
 // ── Navigation ──────────────────────────────────────────────────────────────
 function switchPanel(panel) {
@@ -709,17 +756,39 @@ function renderSidebar() {
     return;
   }
   list.innerHTML = visible.map(n => `
-    <div class="note-item${n.id===currentId?' selected':''}" data-id="${n.id}">
-      <div class="note-title">${esc(n.title)}</div>
-      <div class="note-nb">${esc(n.notebook)}</div>
-      <div class="note-badges">
-        <span class="badge ${statusClass(n.status)}">${statusIcon(n.status)}</span>
-        ${n.confidence>0?`<span class="badge badge-conf">${Math.round(n.confidence*100)}%</span>`:''}
-        ${n.category?`<span class="badge badge-conf">${esc(n.category)}</span>`:''}
+    <div class="note-item${n.id===currentId?' selected':''}${selectMode&&selectedIds.has(n.id)?' bulk-selected':''}" data-id="${n.id}" style="display:flex;align-items:flex-start">
+      ${selectMode?`<input type="checkbox" class="bulk-cb" data-id="${n.id}" ${selectedIds.has(n.id)?'checked':''}>`:''}
+      <div style="flex:1;min-width:0">
+        <div class="note-title">${esc(n.title)}</div>
+        <div class="note-nb">${esc(n.notebook)}</div>
+        <div class="note-badges">
+          <span class="badge ${statusClass(n.status)}">${statusIcon(n.status)}</span>
+          ${n.confidence>0?`<span class="badge badge-conf">${Math.round(n.confidence*100)}%</span>`:''}
+          ${n.category?`<span class="badge badge-conf">${esc(n.category)}</span>`:''}
+        </div>
       </div>
     </div>`).join('');
   list.querySelectorAll('.note-item').forEach(el => {
-    el.addEventListener('click', () => selectNote(Number(el.dataset.id)));
+    el.addEventListener('click', e => {
+      if (selectMode) {
+        // clicking the checkbox is handled by its own change event; clicking row toggles too
+        if (e.target.classList.contains('bulk-cb')) return;
+        const id = Number(el.dataset.id);
+        if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+        renderSidebar();
+        updateSelectCount();
+      } else {
+        selectNote(Number(el.dataset.id));
+      }
+    });
+  });
+  list.querySelectorAll('.bulk-cb').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.id);
+      if (cb.checked) selectedIds.add(id); else selectedIds.delete(id);
+      renderSidebar();
+      updateSelectCount();
+    });
   });
 }
 
@@ -1175,16 +1244,224 @@ function toggleReformat() {
   btn.textContent = (open ? '🔧 Bulk Reformat / Explain Notes ▾' : '🔧 Bulk Reformat / Explain Notes ▸');
 }
 
+function toggleBulkRewrite() {
+  const body = document.getElementById('bulk-rewrite-body');
+  const btn  = document.getElementById('bulk-rewrite-toggle');
+  const open = body.style.display === 'none';
+  body.style.display = open ? 'block' : 'none';
+  btn.textContent = (open ? '✍ Bulk Rewrite Notes ▾' : '✍ Bulk Rewrite Notes ▸');
+}
+
+function toggleSelectMode() {
+  selectMode = !selectMode;
+  if (!selectMode) selectedIds.clear();
+  const btn = document.getElementById('btn-select-mode');
+  btn.textContent = selectMode ? '☑ Select' : '☐ Select';
+  btn.style.color = selectMode ? 'var(--accent)' : '';
+  const actRow = document.getElementById('select-actions');
+  actRow.style.display = selectMode ? 'flex' : 'none';
+  renderSidebar();
+  updateSelectCount();
+}
+
+function updateSelectCount() {
+  document.getElementById('select-count').textContent = `${selectedIds.size} selected`;
+  const hint = document.getElementById('bulk-scope-hint');
+  if (hint) hint.textContent = selectedIds.size > 0
+    ? `${selectedIds.size} note${selectedIds.size>1?'s':''} selected`
+    : 'Select notes in sidebar, or leave unselected to rewrite all';
+}
+
+function selectAll() {
+  getFilteredNotes().forEach(n => selectedIds.add(n.id));
+  renderSidebar(); updateSelectCount();
+}
+
+function deselectAll() {
+  selectedIds.clear();
+  renderSidebar(); updateSelectCount();
+}
+
+function startBulkRewrite() {
+  const prompt = (document.getElementById('bulk-prompt').value || '').trim();
+  if (!prompt) {
+    document.getElementById('bulk-log').innerHTML = '<div style="color:var(--red)">Please enter a rewrite prompt.</div>';
+    return;
+  }
+  const noteIds = [...selectedIds];
+  const skipApproved = document.getElementById('bulk-skip-approved').checked;
+  const skipRejected = document.getElementById('bulk-skip-rejected').checked;
+
+  // Compute how many notes will actually run
+  let targetNotes = noteIds.length > 0
+    ? notes.filter(n => noteIds.includes(n.id))
+    : [...notes];
+  if (skipApproved) targetNotes = targetNotes.filter(n => n.status !== 'Approved');
+  if (skipRejected) targetNotes = targetNotes.filter(n => n.status !== 'Rejected');
+
+  if (noteIds.length === 0) {
+    // No selection — confirm "rewrite all N"
+    document.getElementById('bulk-confirm-msg').textContent =
+      `No notes selected. Rewrite all ${targetNotes.length} eligible notes?`;
+    document.getElementById('bulk-confirm').style.display = 'block';
+    document.getElementById('bulk-controls-idle').style.display = 'none';
+  } else {
+    runBulkRewrite(noteIds, prompt, skipApproved, skipRejected);
+  }
+}
+
+function confirmBulkRewrite() {
+  document.getElementById('bulk-confirm').style.display = 'none';
+  document.getElementById('bulk-controls-idle').style.display = 'flex';
+  const prompt = (document.getElementById('bulk-prompt').value || '').trim();
+  const skipApproved = document.getElementById('bulk-skip-approved').checked;
+  const skipRejected = document.getElementById('bulk-skip-rejected').checked;
+  runBulkRewrite([], prompt, skipApproved, skipRejected);
+}
+
+function cancelBulkConfirm() {
+  document.getElementById('bulk-confirm').style.display = 'none';
+  document.getElementById('bulk-controls-idle').style.display = 'flex';
+}
+
+async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
+  bulkRunning = true; bulkPaused = false;
+  document.getElementById('bulk-controls-idle').style.display = 'none';
+  document.getElementById('bulk-controls-running').style.display = 'flex';
+  document.getElementById('btn-bulk-pause').style.display = '';
+  document.getElementById('btn-bulk-resume').style.display = 'none';
+  const logEl = document.getElementById('bulk-log');
+  const prog  = document.getElementById('bulk-progress');
+  logEl.innerHTML = '';
+  prog.style.width = '0%';
+
+  const appendLog = (html) => {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  };
+
+  const payload = { note_ids: noteIds, prompt, skip_approved: skipApproved, skip_rejected: skipRejected };
+  const url = '/api/notes/bulk-rewrite?t=' + encodeURIComponent(_appToken);
+
+  let currentLine = null;
+  let total = 0;
+
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-App-Token': _appToken },
+      body: JSON.stringify(payload),
+    });
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const raw = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!raw.startsWith('data:')) continue;
+        let evt;
+        try { evt = JSON.parse(raw.slice(5).trim()); } catch { continue; }
+
+        if (evt.type === 'start') {
+          total = evt.total;
+          appendLog(`<span style="color:var(--text2)">Starting bulk rewrite of ${total} notes…</span>`);
+        } else if (evt.type === 'start_note') {
+          currentLine = document.createElement('div');
+          currentLine.innerHTML = `<span style="color:var(--text2)">[${evt.index}/${total}]</span> <strong>${esc(evt.title)}</strong> `;
+          logEl.appendChild(currentLine);
+          logEl.scrollTop = logEl.scrollHeight;
+          if (total > 0) prog.style.width = `${Math.round((evt.index-1)/total*100)}%`;
+        } else if (evt.type === 'token') {
+          if (currentLine) {
+            const span = currentLine.querySelector('.tok') || (() => {
+              const s = document.createElement('span');
+              s.className = 'tok';
+              s.style.color = 'var(--text2)';
+              s.style.fontSize = '11px';
+              currentLine.appendChild(s);
+              return s;
+            })();
+            span.textContent = (span.textContent + evt.token).slice(-60);
+          }
+        } else if (evt.type === 'done_note') {
+          if (currentLine) {
+            const tok = currentLine.querySelector('.tok');
+            if (tok) tok.textContent = '✓';
+            currentLine.style.color = 'var(--green)';
+          }
+          if (total > 0) prog.style.width = `${Math.round(evt.index/total*100)}%`;
+          // Update in-memory note
+          const n = notes.find(n => n.id === evt.id);
+          if (n) { /* server has updated content; will reload on done */ }
+        } else if (evt.type === 'skip_note') {
+          if (currentLine) currentLine.innerHTML += ` <span style="color:var(--text2)">(skipped: ${evt.reason})</span>`;
+        } else if (evt.type === 'paused') {
+          document.getElementById('bulk-status-msg').textContent = 'Paused';
+          document.getElementById('btn-bulk-pause').style.display = 'none';
+          document.getElementById('btn-bulk-resume').style.display = '';
+        } else if (evt.type === 'resumed') {
+          document.getElementById('bulk-status-msg').textContent = '';
+          document.getElementById('btn-bulk-pause').style.display = '';
+          document.getElementById('btn-bulk-resume').style.display = 'none';
+        } else if (evt.type === 'cancelled') {
+          appendLog(`<span style="color:var(--orange)">Cancelled after ${evt.completed} notes.</span>`);
+          prog.style.width = '100%';
+        } else if (evt.type === 'error') {
+          appendLog(`<span style="color:var(--red)">Error on "${evt.note_title}": ${esc(evt.message)}</span>`);
+        } else if (evt.type === 'done') {
+          prog.style.width = '100%';
+          appendLog(`<span style="color:var(--green)">Done — rewrote ${evt.completed} of ${evt.total} notes.</span>`);
+          bulkRunning = false;
+          document.getElementById('bulk-controls-running').style.display = 'none';
+          document.getElementById('bulk-controls-idle').style.display = 'flex';
+          await loadNotes(); // reload from server so preview shows updated content
+        }
+      }
+    }
+  } catch(e) {
+    appendLog(`<span style="color:var(--red)">Connection error: ${esc(e.message)}</span>`);
+  }
+
+  bulkRunning = false;
+  document.getElementById('bulk-controls-running').style.display = 'none';
+  document.getElementById('bulk-controls-idle').style.display = 'flex';
+}
+
+async function pauseBulkRewrite() {
+  await apiFetch('/api/notes/bulk-rewrite/pause', { method: 'POST' });
+  bulkPaused = true;
+}
+
+async function resumeBulkRewrite() {
+  await apiFetch('/api/notes/bulk-rewrite/resume', { method: 'POST' });
+  bulkPaused = false;
+}
+
+async function cancelBulkRewrite() {
+  await apiFetch('/api/notes/bulk-rewrite/cancel', { method: 'POST' });
+}
+
 checkStatusAndNavigate();
 
 // Expose functions called from inline onclick attributes to global scope
 Object.assign(window, {
   startAuth, switchPanel, startExport, startReformat, saveSettings,
   testLlmConnection, switchSettingsTab, onProviderChange,
-  tbOpenFolder, tbRerunExport, toggleReformat,
+  tbOpenFolder, tbRerunExport, toggleReformat, toggleBulkRewrite,
   copyAuthCode, copyAuthUrl, openAuthUrl,
   resetAllNotes, showResetConfirm, hideResetConfirm,
   setFilter, renderSidebar,
+  toggleSelectMode, selectAll, deselectAll,
+  startBulkRewrite, confirmBulkRewrite, cancelBulkConfirm,
+  pauseBulkRewrite, resumeBulkRewrite, cancelBulkRewrite,
 });
 })();
 </script>
