@@ -73,12 +73,6 @@ pub async fn run(
             }).await;
         }
 
-        // dry_run: report what would change without calling the LLM or writing files.
-        if cfg.dry_run {
-            print_diff(&content, &content, &filename); // no changes yet — just list the file
-            continue;
-        }
-
         // Split Logseq property block from body before sending to the LLM.
         // Properties must be preserved exactly; the LLM only sees the body.
         let (props_block, body) = split_props(&content);
@@ -92,11 +86,19 @@ pub async fn run(
             }
         };
 
+        // Guard against empty LLM response — never overwrite a note with just its property block.
+        if updated_body.trim().is_empty() {
+            continue;
+        }
+
         // Unconditionally re-prepend the property block so metadata is never lost.
         let updated = format!("{}{}", props_block, updated_body);
 
         if updated != content {
-            if let Err(e) = std::fs::write(&path, &updated) {
+            if cfg.dry_run {
+                // dry_run: show what the LLM would change without writing to disk.
+                print_diff(&content, &updated, &filename);
+            } else if let Err(e) = std::fs::write(&path, &updated) {
                 eprintln!("  write {}: {}", filename, e);
             }
         }
@@ -182,18 +184,24 @@ fn is_tech_note(content: &str) -> bool {
 /// Split a Logseq page into its property block and the rest of the body.
 /// The property block is the leading run of `key:: value` lines (and blank lines
 /// between them). Returns `(props, body)` where `props` already ends with a newline.
+/// Handles both LF and CRLF line endings by tracking byte offsets in the original.
 fn split_props(content: &str) -> (&str, &str) {
     let mut end = 0;
-    for line in content.lines() {
+    let mut remaining = content;
+    loop {
+        // Find the end of the next line in the original bytes (handles LF and CRLF).
+        let line_end = remaining.find('\n').map(|i| i + 1).unwrap_or(remaining.len());
+        let line = &remaining[..line_end];
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.contains(":: ") || trimmed.ends_with("::") {
-            end += line.len() + 1; // +1 for the newline
+            end += line_end;
+            remaining = &content[end..];
+            if line_end == remaining.len() + line_end { break; } // EOF
+            if remaining.is_empty() { break; }
         } else {
             break;
         }
     }
-    // Guard against end overshooting the byte length
-    let end = end.min(content.len());
     (&content[..end], &content[end..])
 }
 

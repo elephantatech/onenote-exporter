@@ -55,6 +55,8 @@
   .export-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
   .progress-bar-wrap{background:var(--surface2);border-radius:3px;height:6px;margin-bottom:12px;overflow:hidden}
   .progress-bar-fill{height:100%;background:var(--accent);border-radius:3px;transition:width .3s}
+  .progress-bar-fill.indeterminate{width:35%!important;animation:progress-slide 1.4s ease-in-out infinite}
+  @keyframes progress-slide{0%{transform:translateX(-100%)}100%{transform:translateX(390%)}}
   .log-box{background:#0d1117;border:1px solid var(--border);border-radius:var(--radius);padding:12px;font-family:ui-monospace,monospace;font-size:12px;height:340px;overflow-y:auto;line-height:1.6}
   .log-line{padding:1px 0}
   .log-line.nb{color:var(--accent)}
@@ -62,9 +64,16 @@
   .log-line.err{color:var(--red)}
 
   /* ── Review panel (two-column) ── */
-  #review-inner{display:grid;grid-template-columns:280px 1fr;flex:1;overflow:hidden}
+  #review-inner{display:grid;grid-template-columns:300px 1fr;flex:1;overflow:hidden}
   #sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
-  #sidebar-hdr{padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;flex-shrink:0}
+  #sidebar-hdr{padding:8px 10px 0;border-bottom:1px solid var(--border);flex-shrink:0}
+  #sidebar-search{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;margin-bottom:6px}
+  #sidebar-search:focus{outline:none;border-color:var(--accent)}
+  #sidebar-filter-row{display:flex;gap:2px;margin-bottom:0}
+  .filter-btn{flex:1;padding:4px 2px;border:none;background:transparent;color:var(--text2);font-size:11px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .15s}
+  .filter-btn:hover{color:var(--text)}
+  .filter-btn.active{color:var(--accent);border-bottom-color:var(--accent)}
+  #sidebar-count{font-size:11px;color:var(--text2);padding:4px 10px;border-bottom:1px solid var(--border);flex-shrink:0}
   #note-list{flex:1;overflow-y:auto}
   #review-main{display:flex;flex-direction:column;overflow:hidden}
   #preview-pane{flex:1;overflow-y:auto;padding:20px 24px;min-height:0;line-height:1.65}
@@ -156,6 +165,8 @@
   .btn-muted{background:var(--surface2);color:var(--text2)}
   .status-msg{font-size:12px;color:var(--text2)}
   kbd{background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:0 4px;font-size:11px;color:var(--text2)}
+  #kbd-hint{font-size:11px;color:var(--text2);padding:4px 0;display:flex;gap:12px;flex-wrap:wrap}
+  #kbd-hint span{display:flex;align-items:center;gap:3px}
   ::-webkit-scrollbar{width:6px}
   ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
@@ -202,13 +213,13 @@
               <div class="label">Step 1 — Copy this code:</div>
               <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
                 <div class="code" id="auth-code" style="flex:1;font-size:28px;letter-spacing:4px">——</div>
-                <button class="btn-muted" onclick="copyAuthCode()" style="font-size:12px;padding:6px 10px">📋 Copy</button>
+                <button class="btn-muted" onclick="copyAuthCode(event)" style="font-size:12px;padding:6px 10px">📋 Copy</button>
               </div>
               <div class="label" style="margin-top:10px">Step 2 — Open this URL in your browser:</div>
               <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
                 <code id="auth-url-text" style="flex:1;font-size:13px;color:var(--accent);word-break:break-all">https://microsoft.com/link</code>
-                <button class="btn-muted" onclick="copyAuthUrl()" style="font-size:12px;padding:6px 10px">📋 Copy</button>
-                <button class="btn-primary" onclick="openAuthUrl()" style="font-size:12px;padding:6px 10px">🌐 Open</button>
+                <button class="btn-muted" onclick="copyAuthUrl(event)" style="font-size:12px;padding:6px 10px">📋 Copy</button>
+                <button class="btn-primary" onclick="openAuthUrl(event)" style="font-size:12px;padding:6px 10px">🌐 Open</button>
               </div>
             </div>
             <div class="countdown" id="auth-countdown"></div>
@@ -235,9 +246,17 @@
     <div class="panel" id="panel-review">
       <div id="review-inner">
         <aside id="sidebar">
-          <div id="sidebar-hdr">Notes <span id="rev-counter" style="float:right"></span>
-            <button onclick="showResetConfirm()" class="btn-muted" style="font-size:11px;padding:2px 7px;float:right;margin-right:6px" title="Reset all note statuses to Pending">↺ Reset All</button>
+          <div id="sidebar-hdr">
+            <input id="sidebar-search" type="search" placeholder="Search notes…" oninput="renderSidebar()">
+            <div id="sidebar-filter-row">
+              <button class="filter-btn active" data-filter="all" onclick="setFilter('all',this)">All</button>
+              <button class="filter-btn" data-filter="Pending" onclick="setFilter('Pending',this)">Pending</button>
+              <button class="filter-btn" data-filter="Approved" onclick="setFilter('Approved',this)">Approved</button>
+              <button class="filter-btn" data-filter="Rejected" onclick="setFilter('Rejected',this)">Rejected</button>
+              <button onclick="showResetConfirm()" class="filter-btn" title="Reset all note statuses to Pending" style="flex:0;padding:4px 8px;color:var(--text2)">↺</button>
+            </div>
           </div>
+          <div id="sidebar-count"></div>
           <div id="reset-confirm" style="display:none;padding:8px 10px;background:var(--surface2);border-bottom:1px solid var(--border);font-size:12px">
             <span style="color:var(--text)">Reset all statuses to Pending?</span>
             <button onclick="resetAllNotes()" class="btn-red" style="font-size:11px;padding:2px 8px;margin-left:8px">Yes, Reset All</button>
@@ -257,12 +276,18 @@
             </div>
             <div id="action-row">
               <button class="btn-primary" id="btn-rewrite">↺ Rewrite</button>
-              <button class="btn-green" id="btn-approve">✓ Approve <kbd>a</kbd></button>
-              <button style="background:var(--surface2);color:var(--text)" id="btn-skip">→ Skip <kbd>s</kbd></button>
-              <button class="btn-red" id="btn-reject">✗ Reject <kbd>x</kbd></button>
+              <button class="btn-green" id="btn-approve">✓ Approve</button>
+              <button class="btn-muted" id="btn-skip">→ Next</button>
+              <button class="btn-red" id="btn-reject">✗ Reject</button>
               <button class="btn-muted" id="btn-reset" style="font-size:12px">⟳ Reset</button>
-              <input id="model-input" type="text" value="gemma4:latest" title="Ollama model" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;width:180px">
-              <span id="rev-progress" class="status-msg"></span>
+              <span id="rev-progress" class="status-msg" style="margin-left:4px"></span>
+            </div>
+            <div id="kbd-hint">
+              <span><kbd>a</kbd> approve</span>
+              <span><kbd>s</kbd> next</span>
+              <span><kbd>x</kbd> reject</span>
+              <span><kbd>r</kbd> focus prompt</span>
+              <span><kbd>↵</kbd> rewrite</span>
             </div>
 
             <!-- ── Reformat section (collapsed by default) ── -->
@@ -459,6 +484,7 @@ let notes = [];
 let currentId = null;
 let isStreaming = false;
 let selectedReformatMode = 'reformat';
+let activeFilter = 'all';
 let authPollReader = null;
 let exportLogLines = 0;
 
@@ -565,7 +591,9 @@ function appendLog(text, cls) {
 async function startExport() {
   document.getElementById('btn-export').disabled = true;
   document.getElementById('export-status').textContent = 'Running…';
-  document.getElementById('export-progress').style.width = '0%';
+  const progBar = document.getElementById('export-progress');
+  progBar.style.width = '0%';
+  progBar.classList.add('indeterminate');
   exportLogLines = 0;
 
   const es = new EventSource('/api/export/start?t=' + encodeURIComponent(_appToken));
@@ -597,7 +625,9 @@ async function startExport() {
             appendLog(`[${d.count}] ${d.notebook} / ${d.section} / ${d.title}`);
           } else if (d.type === 'done') {
             appendLog(`✓ Exported ${d.total} pages, ${d.public_count} public-worthy`, 'done');
-            document.getElementById('export-progress').style.width = '100%';
+            const pb = document.getElementById('export-progress');
+            pb.classList.remove('indeterminate');
+            pb.style.width = '100%';
             document.getElementById('export-status').textContent = 'Done!';
             document.getElementById('btn-export').disabled = false;
             document.getElementById('btn-export').textContent = '↺ Re-export';
@@ -605,6 +635,7 @@ async function startExport() {
             setTimeout(() => switchPanel('review'), 1500);
           } else if (d.type === 'error') {
             appendLog('Error: ' + d.message, 'err');
+            document.getElementById('export-progress').classList.remove('indeterminate');
             document.getElementById('export-status').textContent = 'Failed';
             document.getElementById('btn-export').disabled = false;
           }
@@ -613,6 +644,7 @@ async function startExport() {
     }
   } catch(e) {
     appendLog('Error: ' + e.message, 'err');
+    document.getElementById('export-progress').classList.remove('indeterminate');
     document.getElementById('export-status').textContent = 'Failed';
     document.getElementById('btn-export').disabled = false;
   }
@@ -635,19 +667,48 @@ function setRevStatus(msg, color) {
 }
 function updateRevProgress() {
   const approved = notes.filter(n=>n.status==='Approved').length;
-  const reviewed = notes.filter(n=>n.status!=='Pending').length;
-  document.getElementById('rev-counter').textContent = `${reviewed}/${notes.length}`;
-  document.getElementById('rev-progress').textContent =
-    `${reviewed}/${notes.length} reviewed · ${approved} approved`;
+  const pending  = notes.filter(n=>n.status==='Pending').length;
+  const rejected = notes.filter(n=>n.status==='Rejected').length;
+  const parts = [];
+  if (approved) parts.push(`✓ ${approved}`);
+  if (rejected) parts.push(`✗ ${rejected}`);
+  if (pending)  parts.push(`${pending} pending`);
+  document.getElementById('rev-progress').textContent = parts.join(' · ');
+}
+
+function setFilter(filter, btn) {
+  activeFilter = filter;
+  document.querySelectorAll('.filter-btn[data-filter]').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderSidebar();
+}
+
+function getFilteredNotes() {
+  const q = (document.getElementById('sidebar-search').value || '').toLowerCase();
+  return notes.filter(n => {
+    if (activeFilter !== 'all' && n.status !== activeFilter) return false;
+    if (q && !n.title.toLowerCase().includes(q) && !n.notebook.toLowerCase().includes(q)) return false;
+    return true;
+  });
 }
 
 function renderSidebar() {
   const list = document.getElementById('note-list');
   if (!notes.length) {
     list.innerHTML = '<div style="padding:20px;color:var(--text2)">No notes found. Run export first.</div>';
+    document.getElementById('sidebar-count').textContent = '';
     return;
   }
-  list.innerHTML = notes.map(n => `
+  const visible = getFilteredNotes();
+  document.getElementById('sidebar-count').textContent =
+    visible.length === notes.length
+      ? `${notes.length} notes`
+      : `${visible.length} of ${notes.length} notes`;
+  if (!visible.length) {
+    list.innerHTML = '<div style="padding:20px;color:var(--text2)">No notes match the filter.</div>';
+    return;
+  }
+  list.innerHTML = visible.map(n => `
     <div class="note-item${n.id===currentId?' selected':''}" data-id="${n.id}">
       <div class="note-title">${esc(n.title)}</div>
       <div class="note-nb">${esc(n.notebook)}</div>
@@ -796,9 +857,11 @@ async function postAction(action) {
 
 function advanceToNext() {
   renderSidebar();
-  const pending=notes.filter(n=>n.status==='Pending'&&n.id!==currentId);
-  if(pending.length){selectNote(pending[0].id);}
-  else{const rem=notes.filter(n=>n.id!==currentId);if(rem.length)selectNote(rem[0].id);}
+  // Try to advance within the current filter view first
+  const visible = getFilteredNotes().filter(n => n.id !== currentId);
+  const nextPending = visible.find(n => n.status === 'Pending');
+  const next = nextPending || visible[0];
+  if (next) selectNote(next.id);
 }
 
 function setRevButtons(enabled) {
@@ -852,8 +915,10 @@ async function startReformat() {
   document.getElementById('btn-reformat').disabled = true;
   document.getElementById('reformat-progress').style.width = '0%';
   reformatLogLines = 0;
+  const dryRun = document.getElementById('reformat-dryrun').checked;
+  const body = JSON.stringify({mode: selectedReformatMode, dry_run: dryRun});
   try {
-    const resp = await apiFetch('/api/reformat/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const resp = await apiFetch('/api/reformat/start',{method:'POST',headers:{'Content-Type':'application/json'},body});
     if(!resp.ok){const d=await resp.json();throw new Error(d.error||'Failed');}
     const reader=resp.body.getReader();
     const dec=new TextDecoder();
@@ -1056,19 +1121,32 @@ async function checkStatusAndNavigate() {
 
 let _authUrlCurrent = '';
 
-function copyAuthCode() {
+function copyAuthCode(event) {
   const code = document.getElementById('auth-code').textContent.trim();
   navigator.clipboard.writeText(code).catch(() => {});
   const btn = event.target;
   btn.textContent = '✓ Copied'; setTimeout(() => btn.textContent = '📋 Copy', 1500);
 }
-function copyAuthUrl() {
+function copyAuthUrl(event) {
   navigator.clipboard.writeText(_authUrlCurrent).catch(() => {});
   const btn = event.target;
   btn.textContent = '✓ Copied'; setTimeout(() => btn.textContent = '📋 Copy', 1500);
 }
-function openAuthUrl() {
-  if (_authUrlCurrent) apiFetch('/api/open-url?url=' + encodeURIComponent(_authUrlCurrent));
+async function openAuthUrl(event) {
+  if (!_authUrlCurrent) return;
+  const btn = event.target;
+  btn.disabled = true;
+  try {
+    const r = await apiFetch('/api/open-url?url=' + encodeURIComponent(_authUrlCurrent));
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      document.getElementById('auth-poll-msg').textContent = 'Could not open browser: ' + (d.error || r.status);
+    }
+  } catch(e) {
+    document.getElementById('auth-poll-msg').textContent = 'Error: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function showResetConfirm() {
@@ -1106,6 +1184,7 @@ Object.assign(window, {
   tbOpenFolder, tbRerunExport, toggleReformat,
   copyAuthCode, copyAuthUrl, openAuthUrl,
   resetAllNotes, showResetConfirm, hideResetConfirm,
+  setFilter, renderSidebar,
 });
 })();
 </script>

@@ -354,7 +354,8 @@ async fn host_guard(
         } else {
             query_val.unwrap_or_default()
         };
-        // Constant-time comparison to prevent timing side-channels.
+        // XOR-fold comparison; length is checked separately first (token length is
+        // public — 64 hex chars — so the short-circuit leaks no secret).
         if provided.len() != expected.len()
             || provided.bytes().zip(expected.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) != 0
         {
@@ -855,13 +856,26 @@ async fn export_start(State(state): State<SharedState>) -> impl IntoResponse {
     ))
 }
 
-async fn reformat_start(State(state): State<SharedState>) -> impl IntoResponse {
+async fn reformat_start(
+    State(state): State<SharedState>,
+    body: Option<axum::Json<serde_json::Value>>,
+) -> impl IntoResponse {
     {
         let lock = state.lock().await;
         if lock.reformat_running {
             return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "reformat already running"}))));
         }
     }
+
+    // Parse mode and dry_run from optional JSON body.
+    let body = body.map(|b| b.0).unwrap_or_default();
+    let mode_str = body.get("mode").and_then(|v| v.as_str()).unwrap_or("both");
+    let dry_run  = body.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mode = match mode_str {
+        "reformat" => reformat::ReformatMode::Reformat,
+        "explain"  => reformat::ReformatMode::Explain,
+        _          => reformat::ReformatMode::Both,
+    };
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let stream = ReceiverStream::new(rx);
@@ -881,10 +895,10 @@ async fn reformat_start(State(state): State<SharedState>) -> impl IntoResponse {
 
         let cfg = reformat::ReformatConfig {
             logseq_dir,
-            mode: reformat::ReformatMode::Both,
+            mode,
             model: llm_snap.model.clone(),
             ollama_url: llm_snap.base_url.clone(),
-            dry_run: false,
+            dry_run,
             notebook_filter: None,
         };
 
