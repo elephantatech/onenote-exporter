@@ -1402,7 +1402,7 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
           const n = notes.find(n => n.id === evt.id);
           if (n) { /* server has updated content; will reload on done */ }
         } else if (evt.type === 'skip_note') {
-          if (currentLine) currentLine.innerHTML += ` <span style="color:var(--text2)">(skipped: ${evt.reason})</span>`;
+          if (currentLine) currentLine.innerHTML += ` <span style="color:var(--text2)">(skipped: ${esc(evt.reason || '')})</span>`;
         } else if (evt.type === 'paused') {
           document.getElementById('bulk-status-msg').textContent = 'Paused';
           document.getElementById('btn-bulk-pause').style.display = 'none';
@@ -1415,7 +1415,7 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
           appendLog(`<span style="color:var(--orange)">Cancelled after ${evt.completed} notes.</span>`);
           prog.style.width = '100%';
         } else if (evt.type === 'error') {
-          appendLog(`<span style="color:var(--red)">Error on "${evt.note_title}": ${esc(evt.message)}</span>`);
+          appendLog(`<span style="color:var(--red)">Error on "${esc(evt.note_title || '')}": ${esc(evt.message)}</span>`);
         } else if (evt.type === 'done') {
           prog.style.width = '100%';
           appendLog(`<span style="color:var(--green)">Done — rewrote ${evt.completed} of ${evt.total} notes.</span>`);
