@@ -30,6 +30,7 @@ pub enum NoteStatus {
     Pending,
     Approved,
     Rejected,
+    BulkChanged,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -583,6 +584,8 @@ struct BulkRewriteRequest {
     skip_approved: bool,
     #[serde(default = "default_true")]
     skip_rejected: bool,
+    #[serde(default = "default_true")]
+    skip_bulk_changed: bool,
 }
 
 fn default_true() -> bool { true }
@@ -608,6 +611,7 @@ async fn bulk_rewrite_start(
     let model_override = body.model;
     let skip_approved = body.skip_approved;
     let skip_rejected = body.skip_rejected;
+    let skip_bulk_changed = body.skip_bulk_changed;
 
     tokio::spawn(async move {
         // Mark running
@@ -629,8 +633,9 @@ async fn bulk_rewrite_start(
             // Apply skip filters
             ids.retain(|id| {
                 if let Some(n) = lock.notes.iter().find(|n| n.id == *id) {
-                    if skip_approved && n.status == NoteStatus::Approved { return false; }
-                    if skip_rejected && n.status == NoteStatus::Rejected { return false; }
+                    if skip_approved    && n.status == NoteStatus::Approved    { return false; }
+                    if skip_rejected    && n.status == NoteStatus::Rejected    { return false; }
+                    if skip_bulk_changed && n.status == NoteStatus::BulkChanged { return false; }
                 }
                 true
             });
@@ -756,15 +761,22 @@ async fn bulk_rewrite_start(
                 }
             }
 
-            if accumulated.trim().is_empty() {
+            let trimmed = accumulated.trim();
+            if trimmed.is_empty() {
                 let _ = tx.send(serde_json::json!({
                     "type": "skip_note", "id": note_id, "reason": "empty response"
+                }).to_string()).await;
+            } else if trimmed.eq_ignore_ascii_case("skip") {
+                // LLM signalled this note should be skipped
+                let _ = tx.send(serde_json::json!({
+                    "type": "skip_note", "id": note_id, "reason": "skipped by LLM"
                 }).to_string()).await;
             } else {
                 {
                     let mut lock = state_clone.lock().await;
                     if let Some(note) = lock.notes.iter_mut().find(|n| n.id == *note_id) {
                         note.current_md = accumulated;
+                        note.status = NoteStatus::BulkChanged;
                     }
                 }
                 completed += 1;

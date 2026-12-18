@@ -92,6 +92,7 @@
   .badge-pending{background:#3a2f0d;color:var(--orange)}
   .badge-approved{background:#0d2b1a;color:var(--green)}
   .badge-rejected{background:#2d1117;color:var(--red)}
+  .badge-bulk{background:#1e1a3a;color:#a78bfa}
   .badge-conf{background:var(--surface2);color:var(--text2)}
 
   /* Preview markdown */
@@ -253,6 +254,7 @@
             <div id="sidebar-filter-row">
               <button class="filter-btn active" data-filter="all" onclick="setFilter('all',this)">All</button>
               <button class="filter-btn" data-filter="Pending" onclick="setFilter('Pending',this)">Pending</button>
+              <button class="filter-btn" data-filter="BulkChanged" onclick="setFilter('BulkChanged',this)">Bulk</button>
               <button class="filter-btn" data-filter="Approved" onclick="setFilter('Approved',this)">Approved</button>
               <button class="filter-btn" data-filter="Rejected" onclick="setFilter('Rejected',this)">Rejected</button>
               <button onclick="showResetConfirm()" class="filter-btn" title="Reset all note statuses to Pending" style="flex:0;padding:4px 8px;color:var(--text2)">↺</button>
@@ -304,13 +306,19 @@
                 ✍ Bulk Rewrite Notes ▸
               </button>
               <div id="bulk-rewrite-body" style="display:none;padding:12px;background:var(--surface2);border-radius:var(--radius);margin-top:4px">
-                <textarea id="bulk-prompt" placeholder="Bulk rewrite prompt — e.g. 'improve clarity and structure' or 'convert passive voice to active'…" style="width:100%;min-height:64px;resize:vertical;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:8px;font-size:13px;box-sizing:border-box;margin-bottom:10px"></textarea>
+                <textarea id="bulk-prompt" placeholder="Bulk rewrite prompt — e.g. 'improve clarity and structure'. Tip: add 'If the note already meets this condition, output exactly SKIP' to let the AI skip notes that don't need changes." style="width:100%;min-height:64px;resize:vertical;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:8px;font-size:13px;box-sizing:border-box;margin-bottom:6px"></textarea>
+                <div style="font-size:11px;color:var(--text2);margin-bottom:10px">
+                  Tip: include <code style="background:var(--surface);padding:1px 4px;border-radius:3px">If this note already meets the condition, output exactly SKIP</code> to skip notes that don't need changes. Rewritten notes become <span style="color:#a78bfa">✎ bulk changed</span> for your review.
+                </div>
                 <div style="display:flex;gap:12px;margin-bottom:10px;font-size:13px">
                   <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
                     <input type="checkbox" id="bulk-skip-approved" checked> Skip Approved
                   </label>
                   <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
                     <input type="checkbox" id="bulk-skip-rejected" checked> Skip Rejected
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                    <input type="checkbox" id="bulk-skip-bulk" checked> Skip Already Bulk-Changed
                   </label>
                 </div>
                 <div id="bulk-controls-idle" style="display:flex;gap:8px;align-items:center">
@@ -702,9 +710,13 @@ function esc(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 function statusIcon(s) {
-  return s==='Approved'?'✓ approved':s==='Rejected'?'✗ rejected':'● pending';
+  if (s==='Approved') return '✓ approved';
+  if (s==='Rejected') return '✗ rejected';
+  if (s==='BulkChanged') return '✎ bulk changed';
+  return '● pending';
 }
 function statusClass(s) {
+  if (s==='BulkChanged') return 'badge-bulk';
   return 'badge-'+s.toLowerCase();
 }
 function setRevStatus(msg, color) {
@@ -716,9 +728,11 @@ function updateRevProgress() {
   const approved = notes.filter(n=>n.status==='Approved').length;
   const pending  = notes.filter(n=>n.status==='Pending').length;
   const rejected = notes.filter(n=>n.status==='Rejected').length;
+  const bulk     = notes.filter(n=>n.status==='BulkChanged').length;
   const parts = [];
   if (approved) parts.push(`✓ ${approved}`);
   if (rejected) parts.push(`✗ ${rejected}`);
+  if (bulk)     parts.push(`✎ ${bulk} bulk`);
   if (pending)  parts.push(`${pending} pending`);
   document.getElementById('rev-progress').textContent = parts.join(' · ');
 }
@@ -1291,6 +1305,7 @@ function startBulkRewrite() {
   const noteIds = [...selectedIds];
   const skipApproved = document.getElementById('bulk-skip-approved').checked;
   const skipRejected = document.getElementById('bulk-skip-rejected').checked;
+  const skipBulk     = document.getElementById('bulk-skip-bulk').checked;
 
   // Compute how many notes will actually run
   let targetNotes = noteIds.length > 0
@@ -1298,6 +1313,7 @@ function startBulkRewrite() {
     : [...notes];
   if (skipApproved) targetNotes = targetNotes.filter(n => n.status !== 'Approved');
   if (skipRejected) targetNotes = targetNotes.filter(n => n.status !== 'Rejected');
+  if (skipBulk)     targetNotes = targetNotes.filter(n => n.status !== 'BulkChanged');
 
   if (noteIds.length === 0) {
     // No selection — confirm "rewrite all N"
@@ -1306,7 +1322,7 @@ function startBulkRewrite() {
     document.getElementById('bulk-confirm').style.display = 'block';
     document.getElementById('bulk-controls-idle').style.display = 'none';
   } else {
-    runBulkRewrite(noteIds, prompt, skipApproved, skipRejected);
+    runBulkRewrite(noteIds, prompt, skipApproved, skipRejected, skipBulk);
   }
 }
 
@@ -1316,7 +1332,8 @@ function confirmBulkRewrite() {
   const prompt = (document.getElementById('bulk-prompt').value || '').trim();
   const skipApproved = document.getElementById('bulk-skip-approved').checked;
   const skipRejected = document.getElementById('bulk-skip-rejected').checked;
-  runBulkRewrite([], prompt, skipApproved, skipRejected);
+  const skipBulk     = document.getElementById('bulk-skip-bulk').checked;
+  runBulkRewrite([], prompt, skipApproved, skipRejected, skipBulk);
 }
 
 function cancelBulkConfirm() {
@@ -1324,7 +1341,7 @@ function cancelBulkConfirm() {
   document.getElementById('bulk-controls-idle').style.display = 'flex';
 }
 
-async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
+async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected, skipBulk) {
   bulkRunning = true; bulkPaused = false;
   document.getElementById('bulk-controls-idle').style.display = 'none';
   document.getElementById('bulk-controls-running').style.display = 'flex';
@@ -1342,7 +1359,7 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  const payload = { note_ids: noteIds, prompt, skip_approved: skipApproved, skip_rejected: skipRejected };
+  const payload = { note_ids: noteIds, prompt, skip_approved: skipApproved, skip_rejected: skipRejected, skip_bulk_changed: skipBulk || false };
   const url = '/api/notes/bulk-rewrite?t=' + encodeURIComponent(_appToken);
 
   let currentLine = null;
@@ -1419,10 +1436,18 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected) {
         } else if (evt.type === 'done') {
           prog.style.width = '100%';
           appendLog(`<span style="color:var(--green)">Done — rewrote ${evt.completed} of ${evt.total} notes.</span>`);
+          if (evt.completed > 0) {
+            appendLog(`<span style="color:var(--text2)">Switch to the <strong>Bulk</strong> filter to review and approve changes.</span>`);
+          }
           bulkRunning = false;
           document.getElementById('bulk-controls-running').style.display = 'none';
           document.getElementById('bulk-controls-idle').style.display = 'flex';
-          await loadNotes(); // reload from server so preview shows updated content
+          await loadNotes();
+          // Auto-switch to Bulk filter if any notes were changed
+          if (evt.completed > 0) {
+            const bulkBtn = document.querySelector('.filter-btn[data-filter="BulkChanged"]');
+            setFilter('BulkChanged', bulkBtn);
+          }
         }
       }
     }
