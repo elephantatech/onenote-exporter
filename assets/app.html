@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OneNote Exporter</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0d1117;--surface:#161b22;--surface2:#21262d;--border:#30363d;
+    --text:#e6edf3;--text2:#8b949e;--accent:#58a6ff;--accent2:#1f6feb;
+    --green:#3fb950;--red:#f85149;--orange:#d29922;--yellow:#e3b341;
+    --radius:6px;--font:system-ui,-apple-system,sans-serif;
+    --nav:60px
+  }
+  html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;overflow:hidden}
+
+  /* ── Layout ── */
+  #app{display:flex;height:100vh}
+  #nav-rail{width:var(--nav);background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px;flex-shrink:0}
+  #main-col{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+  #panels{flex:1;overflow:hidden;position:relative}
+  .panel{position:absolute;inset:0;display:none;overflow:hidden}
+  .panel.active{display:flex;flex-direction:column}
+
+  /* ── Nav buttons ── */
+  .nav-btn{width:44px;height:44px;border:none;background:transparent;color:var(--text2);border-radius:var(--radius);cursor:pointer;font-size:20px;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s;position:relative}
+  .nav-btn:hover{background:var(--surface2);color:var(--text)}
+  .nav-btn.active{background:var(--accent2);color:#fff}
+  .nav-btn .dot{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--green);display:none}
+  .nav-btn .dot.show{display:block}
+  .nav-btn .dot.warn{background:var(--orange)}
+  #nav-spacer{flex:1}
+
+  /* ── Common panel chrome ── */
+  .panel-header{padding:16px 20px 12px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0}
+  .panel-header h2{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .panel-body{flex:1;overflow-y:auto;padding:20px}
+
+  /* ── Auth panel ── */
+  .auth-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;max-width:460px;margin:0 auto}
+  .auth-card h3{font-size:15px;margin-bottom:12px}
+  .auth-status{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--radius);background:var(--surface2);margin-bottom:16px;font-size:13px}
+  .auth-status .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+  .auth-status .dot.ok{background:var(--green)}
+  .auth-status .dot.no{background:var(--red)}
+  .code-box{background:#0d1117;border:1px solid var(--border);border-radius:var(--radius);padding:16px;text-align:center;margin:16px 0}
+  .code-box .label{font-size:12px;color:var(--text2);margin-bottom:6px}
+  .code-box .code{font-size:28px;font-weight:700;letter-spacing:.15em;color:var(--accent);font-family:ui-monospace,monospace}
+  .code-box .url{font-size:12px;color:var(--text2);margin-top:8px}
+  .code-box .url a{color:var(--accent)}
+  .countdown{font-size:12px;color:var(--text2);text-align:center;margin-top:6px}
+
+  /* ── Export panel ── */
+  .export-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+  .progress-bar-wrap{background:var(--surface2);border-radius:3px;height:6px;margin-bottom:12px;overflow:hidden}
+  .progress-bar-fill{height:100%;background:var(--accent);border-radius:3px;transition:width .3s}
+  .log-box{background:#0d1117;border:1px solid var(--border);border-radius:var(--radius);padding:12px;font-family:ui-monospace,monospace;font-size:12px;height:340px;overflow-y:auto;line-height:1.6}
+  .log-line{padding:1px 0}
+  .log-line.nb{color:var(--accent)}
+  .log-line.done{color:var(--green)}
+  .log-line.err{color:var(--red)}
+
+  /* ── Review panel (two-column) ── */
+  #review-inner{display:grid;grid-template-columns:280px 1fr;flex:1;overflow:hidden}
+  #sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+  #sidebar-hdr{padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;flex-shrink:0}
+  #note-list{flex:1;overflow-y:auto}
+  #review-main{display:flex;flex-direction:column;overflow:hidden}
+  #preview-pane{flex:1;overflow-y:auto;padding:20px 24px;min-height:0;line-height:1.65}
+  #controls{border-top:1px solid var(--border);padding:12px 16px;background:var(--surface);flex-shrink:0}
+
+  /* Note list items */
+  .note-item{padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .1s}
+  .note-item:hover{background:var(--surface2)}
+  .note-item.selected{background:var(--accent2);border-left:3px solid var(--accent)}
+  .note-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}
+  .note-nb{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .note-badges{display:flex;gap:6px;margin-top:4px;align-items:center}
+  .badge{font-size:11px;padding:1px 6px;border-radius:10px;font-weight:500}
+  .badge-pending{background:#3a2f0d;color:var(--orange)}
+  .badge-approved{background:#0d2b1a;color:var(--green)}
+  .badge-rejected{background:#2d1117;color:var(--red)}
+  .badge-conf{background:var(--surface2);color:var(--text2)}
+
+  /* Preview markdown */
+  #preview-pane h1,#preview-pane h2,#preview-pane h3{margin:1em 0 .4em;font-weight:600}
+  #preview-pane h1{font-size:1.5em;border-bottom:1px solid var(--border);padding-bottom:.3em}
+  #preview-pane h2{font-size:1.25em}
+  #preview-pane p{margin:.5em 0}
+  #preview-pane code{background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:92%;font-family:ui-monospace,monospace}
+  #preview-pane pre{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:12px;overflow-x:auto;margin:.7em 0}
+  #preview-pane pre code{background:none;padding:0}
+  #preview-pane ul,#preview-pane ol{padding-left:1.5em;margin:.5em 0}
+  #preview-pane blockquote{border-left:3px solid var(--border);padding-left:12px;color:var(--text2);margin:.5em 0}
+  #preview-pane a{color:var(--accent)}
+  #streaming-cursor{display:inline-block;width:2px;height:1em;background:var(--accent);animation:blink .8s step-end infinite;vertical-align:text-bottom}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+
+  /* Controls row */
+  #note-info{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+  #note-info .info-title{font-weight:600;font-size:15px}
+  #note-info .info-sub{font-size:12px;color:var(--text2)}
+  #prompt-row{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px}
+  #prompt{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:7px 10px;font-size:13px;font-family:var(--font);resize:vertical;min-height:52px;max-height:120px}
+  #prompt:focus{outline:none;border-color:var(--accent)}
+  #model-input{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;width:180px}
+  #action-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #rev-progress{margin-left:auto;color:var(--text2);font-size:13px}
+
+  /* ── Reformat panel ── */
+  .reformat-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;max-width:600px}
+  .reformat-card h3{font-size:14px;margin-bottom:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em}
+  .radio-group{display:flex;gap:8px;margin-bottom:16px}
+  .radio-opt{flex:1;border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;cursor:pointer;transition:border-color .15s,background .15s}
+  .radio-opt:hover{border-color:var(--accent)}
+  .radio-opt.selected{border-color:var(--accent);background:rgba(31,111,235,.12)}
+  .radio-opt .title{font-weight:600;font-size:13px;margin-bottom:3px}
+  .radio-opt .desc{font-size:12px;color:var(--text2)}
+
+  /* ── Settings panel ── */
+  .settings-form{max-width:520px}
+  .form-group{margin-bottom:16px}
+  .form-group label{display:block;font-size:12px;color:var(--text2);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em}
+  .form-input{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:7px 10px;font-size:13px;font-family:var(--font)}
+  .form-input:focus{outline:none;border-color:var(--accent)}
+  .tab-bar{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:20px}
+  .tab-btn{padding:7px 16px;border:none;background:transparent;color:var(--text2);cursor:pointer;font-size:13px;border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500;transition:color .15s}
+  .tab-btn:hover{color:var(--text)}
+  .tab-btn.active{color:var(--accent);border-bottom-color:var(--accent)}
+  .settings-tab-content{display:none}
+  .settings-tab-content.active{display:block}
+  .provider-section{display:none}
+  .provider-section.active{display:block}
+  .form-row{display:flex;gap:8px;align-items:flex-end}
+  .form-row .form-group{flex:1;margin-bottom:0}
+  .test-result{font-size:12px;margin-top:6px;padding:6px 10px;border-radius:var(--radius);display:none}
+  .test-result.ok{background:#0d2b1a;color:var(--green);display:block}
+  .test-result.err{background:#2d1117;color:var(--red);display:block}
+  .info-text{font-size:12px;color:var(--text2);margin-bottom:12px;line-height:1.5}
+
+  /* ── Toolbar ── */
+  #toolbar{height:44px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 12px;gap:6px;flex-shrink:0}
+  #toolbar-right{margin-left:auto;display:flex;gap:6px;align-items:center}
+  .tb-btn{padding:5px 11px;border-radius:var(--radius);border:1px solid var(--border);font-size:12px;cursor:pointer;font-weight:500;background:var(--surface2);color:var(--text2);transition:opacity .1s,border-color .15s,color .15s;white-space:nowrap}
+  .tb-btn:hover{color:var(--text);border-color:var(--accent)}
+  .tb-btn:disabled{opacity:.4;cursor:not-allowed}
+
+  /* ── Shared ── */
+  button{padding:6px 14px;border-radius:var(--radius);border:1px solid var(--border);font-size:13px;cursor:pointer;font-weight:500;transition:opacity .1s;white-space:nowrap}
+  button:hover{opacity:.85}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .btn-primary{background:var(--accent2);color:#fff;border-color:var(--accent)}
+  .btn-green{background:#1a3a24;color:var(--green);border-color:#2ea043}
+  .btn-red{background:#2d1117;color:var(--red);border-color:#8b2f35}
+  .btn-muted{background:var(--surface2);color:var(--text2)}
+  .status-msg{font-size:12px;color:var(--text2)}
+  kbd{background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:0 4px;font-size:11px;color:var(--text2)}
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- Navigation rail -->
+  <nav id="nav-rail">
+    <button class="nav-btn active" data-panel="auth" title="Authentication">🔑<span class="dot" id="dot-auth"></span></button>
+    <button class="nav-btn" data-panel="export" title="Export Notes">📥<span class="dot" id="dot-export"></span></button>
+    <button class="nav-btn" data-panel="review" title="Review Notes">📝<span class="dot" id="dot-review"></span></button>
+    <button class="nav-btn" data-panel="reformat" title="Reformat Notes">🔧</button>
+    <div id="nav-spacer"></div>
+    <button class="nav-btn" data-panel="settings" title="Settings">⚙</button>
+  </nav>
+
+  <div id="main-col">
+  <!-- ── Toolbar ── -->
+  <div id="toolbar">
+    <button class="tb-btn" id="tb-rerun" onclick="tbRerunExport()" title="Re-run export from OneNote">🔄 Re-run Export</button>
+    <div id="toolbar-right">
+      <button class="tb-btn" onclick="tbOpenFolder('logseq')" title="Open exported notes in Finder">📂 Exported Notes</button>
+      <button class="tb-btn" onclick="tbOpenFolder('public')" title="Open approved public notes in Finder">✅ Public Notes</button>
+      <button class="tb-btn" onclick="switchPanel('settings')" title="Open settings">⚙ Settings</button>
+    </div>
+  </div>
+
+  <div id="panels">
+
+    <!-- ── Auth Panel ── -->
+    <div class="panel active" id="panel-auth">
+      <div class="panel-header"><h2>🔑 Authentication</h2></div>
+      <div class="panel-body">
+        <div class="auth-card">
+          <div class="auth-status" id="auth-status-row">
+            <span class="dot no" id="auth-dot"></span>
+            <span id="auth-status-text">Not connected to Microsoft</span>
+          </div>
+          <div id="auth-action">
+            <button class="btn-primary" id="btn-connect" onclick="startAuth()">Connect to Microsoft</button>
+          </div>
+          <div id="auth-code-wrap" style="display:none">
+            <div class="code-box">
+              <div class="label">Go to this URL and enter the code:</div>
+              <div class="code" id="auth-code">——</div>
+              <div class="url"><a id="auth-url" href="#" target="_blank" rel="noopener">microsoft.com/link</a></div>
+            </div>
+            <div class="countdown" id="auth-countdown"></div>
+            <p class="status-msg" id="auth-poll-msg" style="text-align:center;margin-top:8px"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Export Panel ── -->
+    <div class="panel" id="panel-export">
+      <div class="panel-header"><h2>📥 Export from OneNote</h2></div>
+      <div class="panel-body">
+        <div class="export-controls">
+          <button class="btn-primary" id="btn-export" onclick="startExport()">▶ Start Export</button>
+          <span class="status-msg" id="export-status"></span>
+        </div>
+        <div class="progress-bar-wrap"><div class="progress-bar-fill" id="export-progress" style="width:0%"></div></div>
+        <div class="log-box" id="export-log"><div style="color:var(--text2)">Export log will appear here…</div></div>
+      </div>
+    </div>
+
+    <!-- ── Review Panel ── -->
+    <div class="panel" id="panel-review">
+      <div id="review-inner">
+        <aside id="sidebar">
+          <div id="sidebar-hdr">Notes <span id="rev-counter" style="float:right"></span></div>
+          <div id="note-list"><div style="padding:20px;color:var(--text2)">No notes loaded yet.</div></div>
+        </aside>
+        <div id="review-main">
+          <div id="preview-pane"><p style="color:var(--text2);padding:40px;text-align:center">Select a note to review.</p></div>
+          <div id="controls">
+            <div id="note-info">
+              <span class="info-title" id="info-title">—</span>
+              <span class="info-sub" id="info-sub">Select a note</span>
+            </div>
+            <div id="prompt-row">
+              <textarea id="prompt" placeholder="Rewrite prompt — e.g. 'make this more concise' or 'add more detail on the CLI flags'…"></textarea>
+            </div>
+            <div id="action-row">
+              <button class="btn-primary" id="btn-rewrite">↺ Rewrite</button>
+              <button class="btn-green" id="btn-approve">✓ Approve <kbd>a</kbd></button>
+              <button style="background:var(--surface2);color:var(--text)" id="btn-skip">→ Skip <kbd>s</kbd></button>
+              <button class="btn-red" id="btn-reject">✗ Reject <kbd>x</kbd></button>
+              <button class="btn-muted" id="btn-reset" style="font-size:12px">⟳ Reset</button>
+              <input id="model-input" type="text" value="gemma4:latest" title="Ollama model" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;width:180px">
+              <span id="rev-progress" class="status-msg"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Reformat Panel ── -->
+    <div class="panel" id="panel-reformat">
+      <div class="panel-header"><h2>🔧 Reformat Notes</h2></div>
+      <div class="panel-body">
+        <div class="reformat-card">
+          <h3>Mode</h3>
+          <div class="radio-group" id="reformat-mode">
+            <div class="radio-opt selected" data-mode="reformat">
+              <div class="title">Reformat</div>
+              <div class="desc">Fix structure, normalize bullets, add code language tags</div>
+            </div>
+            <div class="radio-opt" data-mode="explain">
+              <div class="title">Explain</div>
+              <div class="desc">Add explanations under shell commands and CLI flags</div>
+            </div>
+            <div class="radio-opt" data-mode="both">
+              <div class="title">Both</div>
+              <div class="desc">Reformat first, then add explanations</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
+            <button class="btn-primary" id="btn-reformat" onclick="startReformat()">▶ Run Reformat</button>
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+              <input type="checkbox" id="reformat-dryrun"> Dry run (preview only)
+            </label>
+          </div>
+          <div class="progress-bar-wrap"><div class="progress-bar-fill" id="reformat-progress" style="width:0%"></div></div>
+          <div class="log-box" id="reformat-log"><div style="color:var(--text2)">Reformat log will appear here…</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Settings Panel ── -->
+    <div class="panel" id="panel-settings">
+      <div class="panel-header"><h2>⚙ Settings</h2></div>
+      <div class="panel-body">
+        <div class="settings-form">
+          <!-- Tab bar -->
+          <div class="tab-bar">
+            <button class="tab-btn active" onclick="switchSettingsTab('llm', this)">🤖 LLM</button>
+            <button class="tab-btn" onclick="switchSettingsTab('paths', this)">📁 Paths</button>
+            <button class="tab-btn" onclick="switchSettingsTab('ms', this)">🔑 Microsoft</button>
+          </div>
+
+          <!-- ── LLM tab ── -->
+          <div class="settings-tab-content active" id="set-tab-llm">
+            <div class="form-group">
+              <label>Provider</label>
+              <select class="form-input" id="set-provider" onchange="onProviderChange(this.value)">
+                <option value="ollama">Ollama (local)</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="openai">OpenAI</option>
+                <option value="custom">Custom (OpenAI-compatible)</option>
+              </select>
+            </div>
+
+            <!-- Ollama section -->
+            <div class="provider-section active" id="prov-ollama">
+              <div class="form-group">
+                <label>Ollama URL</label>
+                <input class="form-input" id="set-ollama-url" type="text" value="http://localhost:11434">
+              </div>
+              <div class="form-group">
+                <label>Model</label>
+                <input class="form-input" id="set-model" type="text" value="gemma4:latest" placeholder="e.g. gemma4:latest, llama3.2, qwen3:8b">
+              </div>
+            </div>
+
+            <!-- Anthropic section -->
+            <div class="provider-section" id="prov-anthropic">
+              <div class="form-group">
+                <label>API Key</label>
+                <input class="form-input" id="set-api-key-anthropic" type="password" placeholder="sk-ant-…" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label>Model</label>
+                <select class="form-input" id="set-model-anthropic">
+                  <option value="claude-sonnet-4-6">claude-sonnet-4-6 (recommended)</option>
+                  <option value="claude-opus-5-5">claude-opus-5-5</option>
+                  <option value="claude-haiku-5-5">claude-haiku-5-5 (fast)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- OpenAI section -->
+            <div class="provider-section" id="prov-openai">
+              <div class="form-group">
+                <label>API Key</label>
+                <input class="form-input" id="set-api-key-openai" type="password" placeholder="sk-…" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label>Model</label>
+                <input class="form-input" id="set-model-openai" type="text" value="gpt-4o" placeholder="e.g. gpt-4o, gpt-4o-mini">
+              </div>
+            </div>
+
+            <!-- Custom section -->
+            <div class="provider-section" id="prov-custom">
+              <div class="form-group">
+                <label>Base URL</label>
+                <input class="form-input" id="set-custom-url" type="text" placeholder="http://localhost:1234">
+              </div>
+              <div class="form-group">
+                <label>API Key (optional)</label>
+                <input class="form-input" id="set-api-key-custom" type="password" placeholder="Leave blank if not required" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label>Model</label>
+                <input class="form-input" id="set-model-custom" type="text" placeholder="model name">
+              </div>
+            </div>
+
+            <!-- Context window (all providers) -->
+            <div class="form-group" style="margin-top:8px">
+              <label>Context Window (num_ctx)</label>
+              <select class="form-input" id="set-num-ctx">
+                <option value="">Default (model default)</option>
+                <option value="2048">2 048 — small notes, fastest</option>
+                <option value="4096">4 096</option>
+                <option value="8192">8 192 — recommended</option>
+                <option value="16384">16 384 — large notes</option>
+                <option value="32768">32 768 — very large notes (slow)</option>
+              </select>
+              <div style="font-size:11px;color:var(--text2);margin-top:4px">Increase if rewrites get cut off mid-way through long notes.</div>
+            </div>
+
+            <!-- Test connection -->
+            <div class="form-row" style="margin-top:4px">
+              <button class="btn-muted" onclick="testLlmConnection()">🔗 Test Connection</button>
+              <span id="test-result" class="test-result"></span>
+            </div>
+          </div>
+
+          <!-- ── Paths tab ── -->
+          <div class="settings-tab-content" id="set-tab-paths">
+            <div class="form-group">
+              <label>Logseq Output Directory</label>
+              <input class="form-input" id="set-logseq-dir" type="text" value="output/logseq">
+            </div>
+            <div class="form-group">
+              <label>Public Notes Directory</label>
+              <input class="form-input" id="set-public-dir" type="text" value="output/public">
+            </div>
+          </div>
+
+          <!-- ── Microsoft tab ── -->
+          <div class="settings-tab-content" id="set-tab-ms">
+            <p class="info-text">Your registered Azure app client ID. Must have <code>Notes.Read</code> delegated permission and <strong>Allow public client flows</strong> enabled.</p>
+            <div class="form-group">
+              <label>Azure Client ID</label>
+              <input class="form-input" id="set-client-id" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+            </div>
+            <div style="margin-top:4px">
+              <button class="btn-muted" onclick="switchPanel('auth'); startAuth()">↩ Re-login to Microsoft</button>
+            </div>
+          </div>
+
+          <!-- Save button (all tabs) -->
+          <div style="margin-top:24px;border-top:1px solid var(--border);padding-top:16px">
+            <button class="btn-primary" onclick="saveSettings()">Save Settings</button>
+            <span class="status-msg" id="settings-msg" style="margin-left:12px"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /panels -->
+  </div><!-- /main-col -->
+</div><!-- /app -->
+
+<script>
+(function() {
+'use strict';
+
+// ── State ──────────────────────────────────────────────────────────────────
+let notes = [];
+let currentId = null;
+let isStreaming = false;
+let selectedReformatMode = 'reformat';
+let authPollReader = null;
+let exportLogLines = 0;
+
+// ── Navigation ──────────────────────────────────────────────────────────────
+function switchPanel(panel) {
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  const navBtn = document.querySelector('[data-panel="' + panel + '"]');
+  if (navBtn) navBtn.classList.add('active');
+  document.getElementById('panel-' + panel).classList.add('active');
+  if (panel === 'review') loadNotes();
+  if (panel === 'settings') loadSettings();
+}
+
+document.querySelectorAll('.nav-btn[data-panel]').forEach(btn => {
+  btn.addEventListener('click', () => switchPanel(btn.dataset.panel));
+});
+
+// ── Auth Panel ─────────────────────────────────────────────────────────────
+async function startAuth() {
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('btn-connect').textContent = 'Starting…';
+
+  try {
+    const r = await fetch('/api/auth/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Failed to start auth');
+
+    document.getElementById('auth-code').textContent = d.user_code;
+    const urlEl = document.getElementById('auth-url');
+    urlEl.textContent = d.verification_uri;
+    urlEl.href = d.verification_uri;
+    document.getElementById('auth-code-wrap').style.display = 'block';
+    document.getElementById('btn-connect').style.display = 'none';
+
+    // Countdown
+    let remaining = d.expires_in;
+    const countEl = document.getElementById('auth-countdown');
+    const timer = setInterval(() => {
+      remaining--;
+      const m = Math.floor(remaining/60), s = remaining%60;
+      countEl.textContent = `Code expires in ${m}:${s.toString().padStart(2,'0')}`;
+      if (remaining <= 0) clearInterval(timer);
+    }, 1000);
+
+    // Poll for completion
+    pollAuth(d.interval);
+  } catch(e) {
+    document.getElementById('btn-connect').disabled = false;
+    document.getElementById('btn-connect').textContent = 'Connect to Microsoft';
+    document.getElementById('auth-poll-msg').textContent = 'Error: ' + e.message;
+  }
+}
+
+function pollAuth() {
+  const msgEl = document.getElementById('auth-poll-msg');
+  msgEl.textContent = 'Waiting for sign-in…';
+
+  const es = new EventSource('/api/auth/poll');
+  authPollReader = es;
+
+  es.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.status === 'authenticated') {
+        es.close();
+        onAuthenticated();
+      } else if (d.status === 'error') {
+        es.close();
+        msgEl.textContent = 'Error: ' + (d.message || 'unknown');
+        document.getElementById('btn-connect').style.display = 'block';
+        document.getElementById('btn-connect').disabled = false;
+        document.getElementById('btn-connect').textContent = 'Try Again';
+      }
+    } catch {}
+  };
+  es.onerror = () => {
+    es.close();
+    msgEl.textContent = 'Connection lost. Refresh the page.';
+  };
+}
+
+function onAuthenticated() {
+  document.getElementById('auth-dot').className = 'dot ok';
+  document.getElementById('auth-status-text').textContent = 'Connected to Microsoft ✓';
+  document.getElementById('auth-code-wrap').style.display = 'none';
+  document.getElementById('auth-poll-msg').textContent = '';
+  document.getElementById('dot-auth').classList.remove('show','warn');
+  // Auto-navigate to export if no notes loaded yet
+  checkStatusAndNavigate();
+}
+
+// ── Export Panel ───────────────────────────────────────────────────────────
+function appendLog(text, cls) {
+  const box = document.getElementById('export-log');
+  if (exportLogLines === 0) box.innerHTML = '';
+  const line = document.createElement('div');
+  line.className = 'log-line' + (cls ? ' ' + cls : '');
+  line.textContent = text;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+  exportLogLines++;
+}
+
+async function startExport() {
+  document.getElementById('btn-export').disabled = true;
+  document.getElementById('export-status').textContent = 'Running…';
+  document.getElementById('export-progress').style.width = '0%';
+  exportLogLines = 0;
+
+  const es = new EventSource('/api/export/start');
+  // SSE on POST isn't supported by EventSource — use fetch instead
+  es.close();
+
+  try {
+    const resp = await fetch('/api/export/start', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if (!resp.ok) {
+      const d = await resp.json();
+      throw new Error(d.error || 'Export failed');
+    }
+
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const d = JSON.parse(line.slice(6));
+          if (d.type === 'progress') {
+            appendLog(`[${d.count}] ${d.notebook} / ${d.section} / ${d.title}`);
+          } else if (d.type === 'done') {
+            appendLog(`✓ Exported ${d.total} pages, ${d.public_count} public-worthy`, 'done');
+            document.getElementById('export-progress').style.width = '100%';
+            document.getElementById('export-status').textContent = 'Done!';
+            document.getElementById('btn-export').disabled = false;
+            document.getElementById('btn-export').textContent = '↺ Re-export';
+            // Auto-advance to review
+            setTimeout(() => switchPanel('review'), 1500);
+          } else if (d.type === 'error') {
+            appendLog('Error: ' + d.message, 'err');
+            document.getElementById('export-status').textContent = 'Failed';
+            document.getElementById('btn-export').disabled = false;
+          }
+        } catch {}
+      }
+    }
+  } catch(e) {
+    appendLog('Error: ' + e.message, 'err');
+    document.getElementById('export-status').textContent = 'Failed';
+    document.getElementById('btn-export').disabled = false;
+  }
+}
+
+// ── Review Panel ───────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function statusIcon(s) {
+  return s==='Approved'?'✓ approved':s==='Rejected'?'✗ rejected':'● pending';
+}
+function statusClass(s) {
+  return 'badge-'+s.toLowerCase();
+}
+function setRevStatus(msg, color) {
+  const el = document.getElementById('rev-progress');
+  el.textContent = msg;
+  el.style.color = color || 'var(--text2)';
+}
+function updateRevProgress() {
+  const approved = notes.filter(n=>n.status==='Approved').length;
+  const reviewed = notes.filter(n=>n.status!=='Pending').length;
+  document.getElementById('rev-counter').textContent = `${reviewed}/${notes.length}`;
+  document.getElementById('rev-progress').textContent =
+    `${reviewed}/${notes.length} reviewed · ${approved} approved`;
+}
+
+function renderSidebar() {
+  const list = document.getElementById('note-list');
+  if (!notes.length) {
+    list.innerHTML = '<div style="padding:20px;color:var(--text2)">No notes found. Run export first.</div>';
+    return;
+  }
+  list.innerHTML = notes.map(n => `
+    <div class="note-item${n.id===currentId?' selected':''}" data-id="${n.id}">
+      <div class="note-title">${esc(n.title)}</div>
+      <div class="note-nb">${esc(n.notebook)}</div>
+      <div class="note-badges">
+        <span class="badge ${statusClass(n.status)}">${statusIcon(n.status)}</span>
+        ${n.confidence>0?`<span class="badge badge-conf">${Math.round(n.confidence*100)}%</span>`:''}
+        ${n.category?`<span class="badge badge-conf">${esc(n.category)}</span>`:''}
+      </div>
+    </div>`).join('');
+  list.querySelectorAll('.note-item').forEach(el => {
+    el.addEventListener('click', () => selectNote(Number(el.dataset.id)));
+  });
+}
+
+async function loadNotes() {
+  try {
+    const r = await fetch('/api/notes');
+    notes = await r.json();
+    renderSidebar();
+    updateRevProgress();
+    if (notes.length && currentId === null) selectNote(notes[0].id);
+  } catch(e) {
+    setRevStatus('Failed to load notes: '+e.message,'var(--red)');
+  }
+}
+
+async function selectNote(id) {
+  if (isStreaming) return;
+  currentId = id;
+  try {
+    const r = await fetch(`/api/notes/${id}`);
+    const note = await r.json();
+    renderPreview(note.current_md);
+    document.getElementById('info-title').textContent = note.title;
+    document.getElementById('info-sub').textContent =
+      `${note.notebook} / ${note.section} · ${note.category||'uncategorised'}`;
+    document.getElementById('model-input').value = note.model || document.getElementById('model-input').value;
+    setRevStatus('');
+  } catch(e) {
+    setRevStatus('Error loading note','var(--red)');
+  }
+  renderSidebar();
+}
+
+// Inline Markdown renderer — no CDN dependencies
+function md2html(md) {
+  const lines = md.split('\n');
+  let out='',inCode=false,codeLang='',codeLines=[];
+  let listType='',listHtml='';
+  function flushList(){if(!listType)return;out+=`<${listType}>${listHtml}</${listType}>\n`;listType='';listHtml='';}
+  function inline(s){
+    return s.replace(/`([^`]+)`/g,'<code>$1</code>')
+      .replace(/\*\*\*(.+?)\*\*\*/g,'<strong><em>$1</em></strong>')
+      .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+      .replace(/\*([^*\n]+)\*/g,'<em>$1</em>')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,text,url)=>{
+        const safe=/^(https?:|mailto:|#|\/)/i.test(url)?url.replace(/"/g,'%22'):'#';
+        return `<a href="${safe}" target="_blank" rel="noopener">${text}</a>`;
+      });
+  }
+  for (const raw of lines) {
+    if(!inCode&&raw.match(/^```/)){flushList();inCode=true;codeLang=raw.slice(3).trim();codeLines=[];continue;}
+    if(inCode){
+      if(raw==='```'){
+        const escaped=codeLines.join('\n').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        out+=`<pre><code>${escaped}</code></pre>\n`;inCode=false;
+      } else {codeLines.push(raw);}
+      continue;
+    }
+    const eLine=raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const hm=eLine.match(/^(#{1,6}) (.+)/);
+    if(hm){flushList();out+=`<h${hm[1].length}>${inline(hm[2])}</h${hm[1].length}>\n`;continue;}
+    const bq=eLine.match(/^&gt; (.+)/);
+    if(bq){flushList();out+=`<blockquote>${inline(bq[1])}</blockquote>\n`;continue;}
+    const ulm=eLine.match(/^[-*+] (.+)/);
+    if(ulm){if(listType!=='ul'){flushList();listType='ul';}listHtml+=`<li>${inline(ulm[1])}</li>`;continue;}
+    const olm=eLine.match(/^\d+\. (.+)/);
+    if(olm){if(listType!=='ol'){flushList();listType='ol';}listHtml+=`<li>${inline(olm[1])}</li>`;continue;}
+    if(!eLine.trim()){flushList();out+='<br>\n';continue;}
+    flushList();out+=`<p>${inline(eLine)}</p>\n`;
+  }
+  flushList();
+  return out;
+}
+
+function renderPreview(md, streaming) {
+  const pane = document.getElementById('preview-pane');
+  if (!md) {pane.innerHTML='<p style="color:var(--text2)"><em>Empty note.</em></p>';return;}
+  pane.innerHTML = md2html(md) + (streaming?'<span id="streaming-cursor"></span>':'');
+}
+
+async function rewrite() {
+  if (currentId===null||isStreaming) return;
+  const prompt = document.getElementById('prompt').value.trim();
+  if (!prompt) {document.getElementById('prompt').focus();setRevStatus('Enter a prompt first');return;}
+  const model = document.getElementById('model-input').value.trim()||'gemma4:latest';
+  isStreaming=true;setRevButtons(false);setRevStatus('Rewriting…','var(--accent)');
+  renderPreview('',true);
+  let accumulated='',buffer='';
+  try {
+    const resp = await fetch(`/api/notes/${currentId}/rewrite`,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({prompt,model})
+    });
+    if(!resp.ok) throw new Error(`Server error ${resp.status}`);
+    const reader=resp.body.getReader();
+    const dec=new TextDecoder();
+    while(true){
+      const {done,value}=await reader.read();
+      if(done) break;
+      buffer+=dec.decode(value,{stream:true});
+      const lines=buffer.split('\n');buffer=lines.pop();
+      for(const line of lines){
+        if(!line.startsWith('data: ')) continue;
+        try {
+          const d=JSON.parse(line.slice(6));
+          if(d.token){accumulated+=d.token;renderPreview(accumulated,true);}
+          if(d.done){renderPreview(accumulated,false);setRevStatus('Done — approve or adjust','var(--green)');}
+          if(d.error){setRevStatus('Error: '+d.error,'var(--red)');}
+        } catch {}
+      }
+    }
+  } catch(e){setRevStatus('Stream error: '+e.message,'var(--red)');
+  } finally {isStreaming=false;setRevButtons(true);}
+}
+
+async function postAction(action) {
+  if(currentId===null) return;
+  try {
+    const r=await fetch(`/api/notes/${currentId}/${action}`,{method:'POST'});
+    const d=await r.json();
+    if(!r.ok){setRevStatus(d.error||'Error','var(--red)');return;}
+    const note=notes.find(n=>n.id===currentId);
+    if(note){
+      if(action==='approve') note.status='Approved';
+      if(action==='reject')  note.status='Rejected';
+      if(action==='reset')   note.status='Pending';
+    }
+    updateRevProgress();
+    if(action==='approve') setRevStatus('✓ Saved to public dir','var(--green)');
+    if(action==='reject')  setRevStatus('✗ Rejected','var(--red)');
+    if(action==='reset'){setRevStatus('Reset');selectNote(currentId);return;}
+    if(action!=='reset') advanceToNext();
+  } catch(e){setRevStatus('Error: '+e.message,'var(--red)');}
+}
+
+function advanceToNext() {
+  renderSidebar();
+  const pending=notes.filter(n=>n.status==='Pending'&&n.id!==currentId);
+  if(pending.length){selectNote(pending[0].id);}
+  else{const rem=notes.filter(n=>n.id!==currentId);if(rem.length)selectNote(rem[0].id);}
+}
+
+function setRevButtons(enabled) {
+  ['btn-rewrite','btn-approve','btn-skip','btn-reject','btn-reset'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.disabled=!enabled;
+  });
+}
+
+document.addEventListener('keydown', e => {
+  if(document.getElementById('panel-review').classList.contains('active')){
+    if(e.target.tagName==='TEXTAREA'||e.target.tagName==='INPUT'){
+      if(e.key==='Enter'&&e.target.id==='prompt'&&!e.shiftKey){e.preventDefault();rewrite();}
+      return;
+    }
+    if(e.key==='a') postAction('approve');
+    if(e.key==='s') advanceToNext();
+    if(e.key==='x') postAction('reject');
+    if(e.key==='r') document.getElementById('prompt').focus();
+  }
+});
+
+document.getElementById('btn-rewrite').addEventListener('click', rewrite);
+document.getElementById('btn-approve').addEventListener('click', ()=>postAction('approve'));
+document.getElementById('btn-skip').addEventListener('click', advanceToNext);
+document.getElementById('btn-reject').addEventListener('click', ()=>postAction('reject'));
+document.getElementById('btn-reset').addEventListener('click', ()=>postAction('reset'));
+
+// ── Reformat Panel ─────────────────────────────────────────────────────────
+document.querySelectorAll('.radio-opt').forEach(opt => {
+  opt.addEventListener('click', () => {
+    document.querySelectorAll('.radio-opt').forEach(o=>o.classList.remove('selected'));
+    opt.classList.add('selected');
+    selectedReformatMode = opt.dataset.mode;
+  });
+});
+
+let reformatLogLines = 0;
+function appendReformatLog(text, cls) {
+  const box = document.getElementById('reformat-log');
+  if (reformatLogLines === 0) box.innerHTML = '';
+  const line = document.createElement('div');
+  line.className = 'log-line' + (cls?' '+cls:'');
+  line.textContent = text;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+  reformatLogLines++;
+}
+
+async function startReformat() {
+  document.getElementById('btn-reformat').disabled = true;
+  document.getElementById('reformat-progress').style.width = '0%';
+  reformatLogLines = 0;
+  try {
+    const resp = await fetch('/api/reformat/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!resp.ok){const d=await resp.json();throw new Error(d.error||'Failed');}
+    const reader=resp.body.getReader();
+    const dec=new TextDecoder();
+    let buf='';
+    while(true){
+      const {done,value}=await reader.read();
+      if(done) break;
+      buf+=dec.decode(value,{stream:true});
+      const lines=buf.split('\n');buf=lines.pop();
+      for(const line of lines){
+        if(!line.startsWith('data: ')) continue;
+        try {
+          const d=JSON.parse(line.slice(6));
+          if(d.type==='progress'){
+            appendReformatLog(`[${d.count}/${d.total}] ${d.file}`);
+            document.getElementById('reformat-progress').style.width=(d.count/d.total*100)+'%';
+          } else if(d.type==='done'){
+            appendReformatLog(`✓ Processed ${d.processed} notes`,'done');
+            document.getElementById('btn-reformat').disabled=false;
+          } else if(d.type==='error'){
+            appendReformatLog('Error: '+d.message,'err');
+            document.getElementById('btn-reformat').disabled=false;
+          }
+        } catch {}
+      }
+    }
+  } catch(e){
+    appendReformatLog('Error: '+e.message,'err');
+    document.getElementById('btn-reformat').disabled=false;
+  }
+}
+
+// ── Settings Panel ─────────────────────────────────────────────────────────
+function switchSettingsTab(tab, btn) {
+  document.querySelectorAll('.settings-tab-content').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('set-tab-' + tab).classList.add('active');
+  btn.classList.add('active');
+}
+
+function onProviderChange(val) {
+  document.querySelectorAll('.provider-section').forEach(el => el.classList.remove('active'));
+  const sec = document.getElementById('prov-' + val);
+  if (sec) sec.classList.add('active');
+}
+
+async function loadSettings() {
+  try {
+    const r = await fetch('/api/settings');
+    const d = await r.json();
+    const provider = d.provider || 'ollama';
+    document.getElementById('set-provider').value = provider;
+    onProviderChange(provider);
+    // LLM fields per provider
+    if (provider === 'ollama') {
+      document.getElementById('set-ollama-url').value = d.base_url || 'http://localhost:11434';
+      document.getElementById('set-model').value = d.model || '';
+    } else if (provider === 'anthropic') {
+      if (d.api_key) document.getElementById('set-api-key-anthropic').value = d.api_key;
+      document.getElementById('set-model-anthropic').value = d.model || 'claude-sonnet-4-6';
+    } else if (provider === 'openai') {
+      if (d.api_key) document.getElementById('set-api-key-openai').value = d.api_key;
+      document.getElementById('set-model-openai').value = d.model || 'gpt-4o';
+    } else if (provider === 'custom') {
+      document.getElementById('set-custom-url').value = d.base_url || '';
+      if (d.api_key) document.getElementById('set-api-key-custom').value = d.api_key;
+      document.getElementById('set-model-custom').value = d.model || '';
+    }
+    document.getElementById('set-num-ctx').value = d.num_ctx ? String(d.num_ctx) : '';
+    document.getElementById('set-logseq-dir').value = d.logseq_dir || '';
+    document.getElementById('set-public-dir').value = d.public_dir || '';
+    document.getElementById('set-client-id').value = d.client_id || '';
+  } catch {}
+}
+
+function getSettingsBody() {
+  const provider = document.getElementById('set-provider').value;
+  const numCtxVal = document.getElementById('set-num-ctx').value;
+  let base_url = '', model = '', api_key = null;
+  if (provider === 'ollama') {
+    base_url = document.getElementById('set-ollama-url').value;
+    model = document.getElementById('set-model').value;
+  } else if (provider === 'anthropic') {
+    base_url = 'https://api.anthropic.com';
+    model = document.getElementById('set-model-anthropic').value;
+    const k = document.getElementById('set-api-key-anthropic').value;
+    if (k) api_key = k;
+  } else if (provider === 'openai') {
+    base_url = 'https://api.openai.com';
+    model = document.getElementById('set-model-openai').value;
+    const k = document.getElementById('set-api-key-openai').value;
+    if (k) api_key = k;
+  } else if (provider === 'custom') {
+    base_url = document.getElementById('set-custom-url').value;
+    model = document.getElementById('set-model-custom').value;
+    const k = document.getElementById('set-api-key-custom').value;
+    if (k) api_key = k;
+  }
+  const body = {
+    provider,
+    base_url,
+    model,
+    logseq_dir: document.getElementById('set-logseq-dir').value,
+    public_dir: document.getElementById('set-public-dir').value,
+    client_id: document.getElementById('set-client-id').value,
+  };
+  if (api_key) body.api_key = api_key;
+  if (numCtxVal) body.num_ctx = parseInt(numCtxVal, 10);
+  return body;
+}
+
+async function saveSettings() {
+  const body = getSettingsBody();
+  try {
+    const r = await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const msg = document.getElementById('settings-msg');
+    if(r.ok){msg.textContent='✓ Saved';msg.style.color='var(--green)';}
+    else{msg.textContent='Save failed';msg.style.color='var(--red)';}
+    setTimeout(()=>{msg.textContent='';},3000);
+  } catch {}
+}
+
+async function testLlmConnection() {
+  const el = document.getElementById('test-result');
+  el.className = 'test-result';
+  el.textContent = 'Testing…';
+  el.style.display = 'inline-block';
+  try {
+    const r = await fetch('/api/llm-test');
+    const d = await r.json();
+    if (d.ok) {
+      const models = d.models && d.models.length ? ' — ' + d.models.slice(0,5).join(', ') + (d.models.length > 5 ? '…' : '') : '';
+      el.textContent = '✓ Connected' + models;
+      el.className = 'test-result ok';
+    } else {
+      el.textContent = '✗ ' + (d.error || 'Connection failed');
+      el.className = 'test-result err';
+    }
+  } catch(e) {
+    el.textContent = '✗ ' + e.message;
+    el.className = 'test-result err';
+  }
+}
+
+// ── Toolbar ────────────────────────────────────────────────────────────────
+async function tbOpenFolder(which) {
+  try {
+    const r = await fetch('/api/settings');
+    const d = await r.json();
+    const path = which === 'public' ? d.public_dir : d.logseq_dir;
+    await fetch('/api/open-folder?path=' + encodeURIComponent(path));
+  } catch {}
+}
+
+async function tbRerunExport() {
+  const btn = document.getElementById('tb-rerun');
+  btn.disabled = true;
+  // Switch to export panel so the user sees progress
+  switchPanel('export');
+  // Clear log and kick off export
+  document.getElementById('export-log').innerHTML = '';
+  document.getElementById('export-status').textContent = 'Starting re-export…';
+  await startExport();
+  btn.disabled = false;
+}
+
+// ── Startup ─────────────────────────────────────────────────────────────────
+async function checkStatusAndNavigate() {
+  try {
+    const r = await fetch('/api/status');
+    const d = await r.json();
+
+    // Update auth indicator
+    if (d.authenticated) {
+      document.getElementById('auth-dot').className = 'dot ok';
+      document.getElementById('auth-status-text').textContent = 'Connected to Microsoft ✓';
+      document.getElementById('btn-connect').style.display = 'none';
+    }
+
+    // Update nav dots
+    if (!d.authenticated) {
+      document.getElementById('dot-auth').classList.add('show','warn');
+    }
+    if (d.has_notes && d.pending_count > 0) {
+      document.getElementById('dot-review').classList.add('show');
+    }
+
+    // Auto-navigate to the right panel
+    if (!d.authenticated) {
+      // Stay on auth
+    } else if (!d.has_notes) {
+      switchPanel('export');
+    } else {
+      switchPanel('review');
+    }
+  } catch {}
+}
+
+checkStatusAndNavigate();
+})();
+</script>
+</body>
+</html>

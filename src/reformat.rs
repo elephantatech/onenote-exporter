@@ -1,0 +1,199 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use tokio::sync::mpsc;
+
+use crate::ollama::{self, CompletionRequest, OllamaMsg};
+
+#[derive(Debug, Clone, Copy, PartialEq, clap::ValueEnum)]
+pub enum ReformatMode {
+    Reformat,
+    Explain,
+    Both,
+}
+
+pub enum ReformatEvent {
+    Progress { file: String, count: usize, total: usize },
+    Done { processed: usize },
+    Error(String),
+}
+
+pub struct ReformatConfig {
+    pub logseq_dir: PathBuf,
+    pub mode: ReformatMode,
+    pub model: String,
+    pub ollama_url: String,
+    pub dry_run: bool,
+    pub notebook_filter: Option<String>,
+}
+
+pub async fn run(
+    cfg: ReformatConfig,
+    tx: Option<mpsc::Sender<ReformatEvent>>,
+) -> Result<()> {
+    let pages_dir = cfg.logseq_dir.join("pages");
+    if !pages_dir.exists() {
+        anyhow::bail!("No pages found at {}. Run export first.", pages_dir.display());
+    }
+
+    let mut entries: Vec<_> = std::fs::read_dir(&pages_dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    // Apply notebook filter if set (matches against filename prefix)
+    if let Some(ref filter) = cfg.notebook_filter {
+        let slug = filter.to_lowercase().replace(' ', "-");
+        entries.retain(|e| {
+            e.file_name().to_string_lossy().to_lowercase().contains(&slug)
+        });
+    }
+
+    let total = entries.len();
+    let mut processed = 0usize;
+    let http = reqwest::Client::new();
+
+    for entry in &entries {
+        let path = entry.path();
+        let filename = path.file_name().unwrap().to_string_lossy().to_string();
+
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+
+        processed += 1;
+
+        if let Some(ref t) = tx {
+            let _ = t.send(ReformatEvent::Progress {
+                file: filename.clone(),
+                count: processed,
+                total,
+            }).await;
+        }
+
+        let updated = match cfg.mode {
+            ReformatMode::Reformat => reformat_note(&content, &http, &cfg.model, &cfg.ollama_url).await,
+            ReformatMode::Explain  => explain_note(&content, &http, &cfg.model, &cfg.ollama_url).await,
+            ReformatMode::Both     => {
+                let r = reformat_note(&content, &http, &cfg.model, &cfg.ollama_url).await;
+                explain_note(&r, &http, &cfg.model, &cfg.ollama_url).await
+            }
+        };
+
+        if !cfg.dry_run && updated != content {
+            if let Err(e) = std::fs::write(&path, &updated) {
+                eprintln!("  write {}: {}", filename, e);
+            }
+        }
+
+        // Rate limiting
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    if let Some(ref t) = tx {
+        let _ = t.send(ReformatEvent::Done { processed }).await;
+    }
+
+    Ok(())
+}
+
+/// Sends note body to Ollama for structure cleanup: fix headers, normalize bullets,
+/// improve code block language tags. Returns original on failure.
+async fn reformat_note(content: &str, http: &reqwest::Client, model: &str, ollama_url: &str) -> String {
+    let req = CompletionRequest {
+        model: model.to_string(),
+        stream: false,
+        num_ctx: None,
+        messages: vec![
+            OllamaMsg {
+                role: "system".to_string(),
+                content: "You are a Markdown formatter. Clean up the structure of the note below: \
+                          fix inconsistent heading levels, normalize bullet lists, remove stray HTML \
+                          artefacts, add language tags to fenced code blocks where missing. \
+                          Return ONLY the cleaned Markdown — no commentary, no preamble. \
+                          Preserve ALL content; do not add or remove information.".to_string(),
+            },
+            OllamaMsg {
+                role: "user".to_string(),
+                content: content.to_string(),
+            },
+        ],
+    };
+
+    call_ollama(http, ollama_url, req).await.unwrap_or_else(|| content.to_string())
+}
+
+/// For tech notes (those containing code blocks), adds brief explanations under
+/// each shell command or CLI flag as a blockquote. Returns original on failure.
+async fn explain_note(content: &str, http: &reqwest::Client, model: &str, ollama_url: &str) -> String {
+    if !is_tech_note(content) {
+        return content.to_string();
+    }
+
+    let req = CompletionRequest {
+        model: model.to_string(),
+        stream: false,
+        num_ctx: None,
+        messages: vec![
+            OllamaMsg {
+                role: "system".to_string(),
+                content: "You are a technical documentation writer. For the note below, add a brief \
+                          blockquote explanation (starting with '>') immediately after each shell \
+                          command, CLI invocation, or code snippet that would benefit from clarification. \
+                          Explain what the command does and any important flags used. \
+                          Return ONLY the improved Markdown — no commentary, no preamble. \
+                          Preserve ALL original content.".to_string(),
+            },
+            OllamaMsg {
+                role: "user".to_string(),
+                content: content.to_string(),
+            },
+        ],
+    };
+
+    call_ollama(http, ollama_url, req).await.unwrap_or_else(|| content.to_string())
+}
+
+fn is_tech_note(content: &str) -> bool {
+    // Contains fenced code blocks or indented code, or common CLI patterns
+    content.contains("```")
+        || content.contains("    $")
+        || content.contains("$ ")
+        || content.contains("--")
+        || content.lines().any(|l| l.starts_with("    ") && !l.trim().is_empty())
+}
+
+async fn call_ollama(
+    http: &reqwest::Client,
+    ollama_url: &str,
+    req: CompletionRequest,
+) -> Option<String> {
+    http.post(ollama::completion_url(ollama_url))
+        .json(&req)
+        .timeout(std::time::Duration::from_secs(120))
+        .send()
+        .await
+        .ok()?
+        .json::<crate::ollama::CompletionResponse>()
+        .await
+        .ok()?
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content)
+}
+
+/// Print a diff-style summary to stdout (for CLI --dry-run)
+pub fn print_diff(original: &str, updated: &str, filename: &str) {
+    if original == updated {
+        println!("  {} — no changes", filename);
+        return;
+    }
+    let orig_lines: Vec<&str> = original.lines().collect();
+    let new_lines: Vec<&str>  = updated.lines().collect();
+    let added   = new_lines.iter().filter(|l| !orig_lines.contains(l)).count();
+    let removed = orig_lines.iter().filter(|l| !new_lines.contains(l)).count();
+    println!("  {} — +{} lines, -{} lines", filename, added, removed);
+}

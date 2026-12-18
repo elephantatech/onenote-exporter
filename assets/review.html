@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OneNote Review</title>
+<!-- Inline markdown renderer — no CDN, no external dependencies -->
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0d1117;--surface:#161b22;--surface2:#21262d;--border:#30363d;
+    --text:#e6edf3;--text2:#8b949e;--accent:#58a6ff;--accent2:#1f6feb;
+    --green:#3fb950;--red:#f85149;--orange:#d29922;
+    --radius:6px;--font:system-ui,-apple-system,sans-serif
+  }
+  html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px}
+  /* Layout */
+  #app{display:grid;grid-template-rows:48px 1fr;grid-template-columns:280px 1fr;height:100vh;overflow:hidden}
+  #header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+  #header h1{font-size:16px;font-weight:600;color:var(--text)}
+  #progress{margin-left:auto;color:var(--text2);font-size:13px}
+  #sidebar{background:var(--surface);border-right:1px solid var(--border);overflow-y:auto;display:flex;flex-direction:column}
+  #sidebar-header{padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em}
+  #note-list{flex:1;overflow-y:auto}
+  #main{display:flex;flex-direction:column;overflow:hidden}
+  #preview-pane{flex:1;overflow-y:auto;padding:20px 24px;min-height:0}
+  #controls{border-top:1px solid var(--border);padding:12px 16px;background:var(--surface);flex-shrink:0}
+
+  /* Note list items */
+  .note-item{padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .1s}
+  .note-item:hover{background:var(--surface2)}
+  .note-item.selected{background:var(--accent2);border-left:3px solid var(--accent)}
+  .note-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}
+  .note-nb{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .note-badges{display:flex;gap:6px;margin-top:4px;align-items:center}
+  .badge{font-size:11px;padding:1px 6px;border-radius:10px;font-weight:500}
+  .badge-pending{background:#3a2f0d;color:var(--orange)}
+  .badge-approved{background:#0d2b1a;color:var(--green)}
+  .badge-rejected{background:#2d1117;color:var(--red)}
+  .badge-conf{background:var(--surface2);color:var(--text2)}
+
+  /* Preview */
+  #preview-pane{line-height:1.65}
+  #preview-pane h1,#preview-pane h2,#preview-pane h3{margin:1em 0 .4em;font-weight:600}
+  #preview-pane h1{font-size:1.5em;border-bottom:1px solid var(--border);padding-bottom:.3em}
+  #preview-pane h2{font-size:1.25em}
+  #preview-pane p{margin:.5em 0}
+  #preview-pane code{background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:92%;font-family:ui-monospace,monospace}
+  #preview-pane pre{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:12px;overflow-x:auto;margin:.7em 0}
+  #preview-pane pre code{background:none;padding:0}
+  #preview-pane ul,#preview-pane ol{padding-left:1.5em;margin:.5em 0}
+  #preview-pane blockquote{border-left:3px solid var(--border);padding-left:12px;color:var(--text2);margin:.5em 0}
+  #preview-pane a{color:var(--accent)}
+  #streaming-cursor{display:inline-block;width:2px;height:1em;background:var(--accent);animation:blink .8s step-end infinite;vertical-align:text-bottom}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+
+  /* Controls */
+  #note-info{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+  #note-info .info-title{font-weight:600;font-size:15px}
+  #note-info .info-sub{font-size:12px;color:var(--text2)}
+  #prompt-row{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px}
+  #prompt{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:7px 10px;font-size:13px;font-family:var(--font);resize:vertical;min-height:52px;max-height:120px}
+  #prompt:focus{outline:none;border-color:var(--accent)}
+  #model-input{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);padding:5px 8px;font-size:12px;width:180px}
+  #action-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{padding:6px 14px;border-radius:var(--radius);border:1px solid var(--border);font-size:13px;cursor:pointer;font-weight:500;transition:opacity .1s}
+  button:hover{opacity:.85}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  #btn-rewrite{background:var(--accent2);color:#fff;border-color:var(--accent)}
+  #btn-approve{background:#1a3a24;color:var(--green);border-color:#2ea043}
+  #btn-skip{background:var(--surface2);color:var(--text)}
+  #btn-reject{background:#2d1117;color:var(--red);border-color:#8b2f35}
+  #btn-reset{background:var(--surface2);color:var(--text2);font-size:12px}
+  #status-msg{font-size:12px;color:var(--text2);margin-left:auto}
+  #empty-state{padding:40px;text-align:center;color:var(--text2)}
+  kbd{background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:0 4px;font-size:11px;color:var(--text2)}
+
+  /* Scrollbar */
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="header">
+    <h1>📋 OneNote Review</h1>
+    <div id="progress">Loading…</div>
+  </header>
+
+  <aside id="sidebar">
+    <div id="sidebar-header">Notes</div>
+    <div id="note-list"><div id="empty-state">No notes found.<br>Run <code>onenote-export export</code> first.</div></div>
+  </aside>
+
+  <main id="main">
+    <div id="preview-pane"><div id="empty-state" style="padding:40px;text-align:center;color:var(--text2)">Select a note to review.</div></div>
+    <div id="controls">
+      <div id="note-info">
+        <span class="info-title" id="info-title">—</span>
+        <span class="info-sub" id="info-sub">Select a note</span>
+      </div>
+      <div id="prompt-row">
+        <textarea id="prompt" placeholder="Rewrite prompt — e.g. 'make this more concise' or 'expand the introduction'…"></textarea>
+      </div>
+      <div id="action-row">
+        <button id="btn-rewrite" title="Rewrite with Ollama (Enter)">↺ Rewrite</button>
+        <button id="btn-approve" title="Approve &amp; save to public dir (A)">✓ Approve</button>
+        <button id="btn-skip" title="Skip to next note (S)">→ Skip</button>
+        <button id="btn-reject" title="Reject note (X)">✗ Reject</button>
+        <button id="btn-reset" title="Reset to original content">⟳ Reset</button>
+        <input id="model-input" type="text" value="gemma4:latest" title="Ollama model">
+        <span id="status-msg"></span>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(function() {
+  'use strict';
+
+  let notes = [];
+  let currentId = null;
+  let isStreaming = false;
+
+  // ── Helpers ──────────────────────────────────────────────────────────
+
+  function esc(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function statusIcon(s) {
+    return s === 'Approved' ? '✓ approved' : s === 'Rejected' ? '✗ rejected' : '● pending';
+  }
+
+  function statusClass(s) {
+    return 'badge-' + s.toLowerCase();
+  }
+
+  function setStatus(msg, color) {
+    const el = document.getElementById('status-msg');
+    el.textContent = msg;
+    el.style.color = color || 'var(--text2)';
+  }
+
+  function updateProgress() {
+    const approved = notes.filter(n => n.status === 'Approved').length;
+    const reviewed = notes.filter(n => n.status !== 'Pending').length;
+    document.getElementById('progress').textContent =
+      `${reviewed} / ${notes.length} reviewed · ${approved} approved`;
+  }
+
+  // ── Render note list ─────────────────────────────────────────────────
+
+  function renderSidebar() {
+    const list = document.getElementById('note-list');
+    if (!notes.length) {
+      list.innerHTML = '<div id="empty-state" style="padding:20px;color:var(--text2)">No notes found.</div>';
+      return;
+    }
+    list.innerHTML = notes.map(n => `
+      <div class="note-item${n.id === currentId ? ' selected' : ''}" data-id="${n.id}">
+        <div class="note-title">${esc(n.title)}</div>
+        <div class="note-nb">${esc(n.notebook)}</div>
+        <div class="note-badges">
+          <span class="badge ${statusClass(n.status)}">${statusIcon(n.status)}</span>
+          ${n.confidence > 0 ? `<span class="badge badge-conf">${Math.round(n.confidence*100)}%</span>` : ''}
+          ${n.category ? `<span class="badge badge-conf">${esc(n.category)}</span>` : ''}
+        </div>
+      </div>`).join('');
+
+    list.querySelectorAll('.note-item').forEach(el => {
+      el.addEventListener('click', () => selectNote(Number(el.dataset.id)));
+    });
+  }
+
+  // ── Load and select notes ─────────────────────────────────────────────
+
+  async function loadNotes() {
+    try {
+      const r = await fetch('/api/notes');
+      notes = await r.json();
+      renderSidebar();
+      updateProgress();
+      if (notes.length) selectNote(notes[0].id);
+    } catch(e) {
+      setStatus('Failed to load notes: ' + e.message, 'var(--red)');
+    }
+  }
+
+  async function selectNote(id) {
+    if (isStreaming) return;
+    currentId = id;
+    try {
+      const r = await fetch(`/api/notes/${id}`);
+      const note = await r.json();
+      renderPreview(note.current_md);
+      document.getElementById('info-title').textContent = note.title;
+      document.getElementById('info-sub').textContent =
+        `${note.notebook} / ${note.section} · ${note.category || 'uncategorised'}`;
+      document.getElementById('model-input').value = note.model || document.getElementById('model-input').value;
+      setStatus('');
+    } catch(e) {
+      setStatus('Error loading note', 'var(--red)');
+    }
+    renderSidebar();
+  }
+
+  // ── Inline Markdown renderer (no CDN) ───────────────────────────────
+
+  function md2html(md) {
+    const lines = md.split('\n');
+    let out = '', inCode = false, codeLang = '', codeLines = [];
+    let listType = '', listHtml = '';
+
+    function esc2(s) { return s.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'); }
+    function flushList() {
+      if (!listType) return;
+      out += `<${listType}>${listHtml}</${listType}>\n`;
+      listType = ''; listHtml = '';
+    }
+    function inline(s) {
+      // Already HTML-escaped; apply inline rules
+      return s
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, url) => {
+          // Allow only safe URL schemes; encode " to prevent href injection
+          const safe = /^(https?:|mailto:|#|\/)/i.test(url) ? url.replace(/"/g, '%22') : '#';
+          return `<a href="${safe}" target="_blank" rel="noopener">${text}</a>`;
+        });
+    }
+
+    for (const raw of lines) {
+      if (!inCode && raw.match(/^```/)) {
+        flushList();
+        inCode = true; codeLang = raw.slice(3).trim(); codeLines = [];
+        continue;
+      }
+      if (inCode) {
+        if (raw === '```') {
+          const escaped = codeLines.join('\n').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+          out += `<pre><code>${escaped}</code></pre>\n`;
+          inCode = false;
+        } else { codeLines.push(raw); }
+        continue;
+      }
+      const eLine = raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      const hm = eLine.match(/^(#{1,6}) (.+)/);
+      if (hm) { flushList(); out += `<h${hm[1].length}>${inline(hm[2])}</h${hm[1].length}>\n`; continue; }
+      const bq = eLine.match(/^&gt; (.+)/);
+      if (bq) { flushList(); out += `<blockquote>${inline(bq[1])}</blockquote>\n`; continue; }
+      const ulm = eLine.match(/^[-*+] (.+)/);
+      if (ulm) { if (listType !== 'ul') { flushList(); listType = 'ul'; } listHtml += `<li>${inline(ulm[1])}</li>`; continue; }
+      const olm = eLine.match(/^\d+\. (.+)/);
+      if (olm) { if (listType !== 'ol') { flushList(); listType = 'ol'; } listHtml += `<li>${inline(olm[1])}</li>`; continue; }
+      if (!eLine.trim()) { flushList(); out += '<br>\n'; continue; }
+      flushList();
+      out += `<p>${inline(eLine)}</p>\n`;
+    }
+    flushList();
+    return out;
+  }
+
+  function renderPreview(md, streaming) {
+    const pane = document.getElementById('preview-pane');
+    if (!md) { pane.innerHTML = '<p style="color:var(--text2)"><em>Empty note.</em></p>'; return; }
+    pane.innerHTML = md2html(md) + (streaming ? '<span id="streaming-cursor"></span>' : '');
+  }
+
+  // ── Rewrite via streaming fetch ───────────────────────────────────────
+
+  async function rewrite() {
+    if (currentId === null || isStreaming) return;
+    const prompt = document.getElementById('prompt').value.trim();
+    if (!prompt) { document.getElementById('prompt').focus(); setStatus('Enter a rewrite prompt first'); return; }
+    const model = document.getElementById('model-input').value.trim() || 'gemma4:latest';
+
+    isStreaming = true;
+    setButtons(false);
+    setStatus('Rewriting…', 'var(--accent)');
+    renderPreview('', true);
+
+    let accumulated = '';
+    let buffer = '';
+
+    try {
+      const resp = await fetch(`/api/notes/${currentId}/rewrite`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({prompt, model}),
+      });
+
+      if (!resp.ok) throw new Error(`Server error ${resp.status}`);
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, {stream: true});
+        const lines = buffer.split('\n');
+        buffer = lines.pop(); // keep incomplete last line
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const payload = line.slice(6).trim();
+          if (!payload) continue;
+          try {
+            const data = JSON.parse(payload);
+            if (data.token) {
+              accumulated += data.token;
+              renderPreview(accumulated, true);
+            }
+            if (data.done) {
+              renderPreview(accumulated, false);
+              setStatus('Rewrite complete — approve or adjust', 'var(--green)');
+            }
+            if (data.error) {
+              setStatus('Rewrite error: ' + data.error, 'var(--red)');
+            }
+          } catch {}
+        }
+      }
+    } catch(e) {
+      setStatus('Stream error: ' + e.message, 'var(--red)');
+    } finally {
+      isStreaming = false;
+      setButtons(true);
+    }
+  }
+
+  // ── Actions ───────────────────────────────────────────────────────────
+
+  async function postAction(action) {
+    if (currentId === null) return;
+    try {
+      const r = await fetch(`/api/notes/${currentId}/${action}`, {method:'POST'});
+      const data = await r.json();
+      if (!r.ok) { setStatus(data.error || 'Error', 'var(--red)'); return; }
+      // Update local state
+      const note = notes.find(n => n.id === currentId);
+      if (note) {
+        if (action === 'approve') note.status = 'Approved';
+        if (action === 'reject')  note.status = 'Rejected';
+        if (action === 'reset')   note.status = 'Pending';
+      }
+      updateProgress();
+
+      if (action === 'approve') setStatus('✓ Saved to public dir', 'var(--green)');
+      if (action === 'reject')  setStatus('✗ Rejected', 'var(--red)');
+      if (action === 'reset')   { setStatus('Reset to original'); selectNote(currentId); return; }
+
+      if (action !== 'reset') advanceToNext();
+    } catch(e) {
+      setStatus('Error: ' + e.message, 'var(--red)');
+    }
+  }
+
+  function advanceToNext() {
+    renderSidebar();
+    const pending = notes.filter(n => n.status === 'Pending' && n.id !== currentId);
+    if (pending.length) {
+      selectNote(pending[0].id);
+    } else {
+      const remaining = notes.filter(n => n.id !== currentId);
+      if (remaining.length) selectNote(remaining[0].id);
+    }
+  }
+
+  function setButtons(enabled) {
+    ['btn-rewrite','btn-approve','btn-skip','btn-reject','btn-reset'].forEach(id => {
+      document.getElementById(id).disabled = !enabled;
+    });
+  }
+
+  // ── Keyboard shortcuts ────────────────────────────────────────────────
+
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') {
+      if (e.key === 'Enter' && e.target.id === 'prompt' && !e.shiftKey) {
+        e.preventDefault();
+        rewrite();
+      }
+      return;
+    }
+    if (e.key === 'a') postAction('approve');
+    if (e.key === 's') advanceToNext();
+    if (e.key === 'x') postAction('reject');
+    if (e.key === 'r') { document.getElementById('prompt').focus(); }
+  });
+
+  // ── Wire buttons ──────────────────────────────────────────────────────
+
+  document.getElementById('btn-rewrite').addEventListener('click', rewrite);
+  document.getElementById('btn-approve').addEventListener('click', () => postAction('approve'));
+  document.getElementById('btn-skip').addEventListener('click', advanceToNext);
+  document.getElementById('btn-reject').addEventListener('click', () => postAction('reject'));
+  document.getElementById('btn-reset').addEventListener('click', () => postAction('reset'));
+
+  // ── Init ──────────────────────────────────────────────────────────────
+
+  loadNotes();
+})();
+</script>
+</body>
+</html>
