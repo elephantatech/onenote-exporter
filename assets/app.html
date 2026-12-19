@@ -408,7 +408,13 @@
               </div>
               <div class="form-group">
                 <label>Model</label>
-                <input class="form-input" id="set-model" type="text" value="gemma4:latest" placeholder="e.g. gemma4:latest, llama3.2, qwen3:8b">
+                <div style="display:flex;gap:6px;align-items:center">
+                  <select class="form-input" id="set-model" style="flex:1">
+                    <option value="">— loading models —</option>
+                  </select>
+                  <button class="btn-muted" onclick="fetchOllamaModels()" title="Refresh model list" style="padding:4px 8px;font-size:13px">↻</button>
+                </div>
+                <div id="ollama-model-status" style="font-size:11px;color:var(--text2);margin-top:4px"></div>
               </div>
             </div>
 
@@ -1048,6 +1054,37 @@ function onProviderChange(val) {
   document.querySelectorAll('.provider-section').forEach(el => el.classList.remove('active'));
   const sec = document.getElementById('prov-' + val);
   if (sec) sec.classList.add('active');
+  if (val === 'ollama') fetchOllamaModels();
+}
+
+async function fetchOllamaModels() {
+  const sel = document.getElementById('set-model');
+  const statusEl = document.getElementById('ollama-model-status');
+  if (!sel) return;
+  const savedModel = sel.value && sel.value !== '' ? sel.value : null;
+  statusEl.textContent = 'Fetching models…';
+  try {
+    const r = await apiFetch('/api/ollama-models');
+    if (!r.ok) throw new Error(`Server error ${r.status}`);
+    const data = await r.json();
+    const models = data.models || [];
+    if (models.length === 0) {
+      sel.innerHTML = '<option value="">— no models found —</option>';
+      statusEl.textContent = 'No models found. Is Ollama running?';
+      return;
+    }
+    sel.innerHTML = models.map(m =>
+      `<option value="${esc(m)}"${m === savedModel ? ' selected' : ''}>${esc(m)}</option>`
+    ).join('');
+    // If savedModel not in list, prepend it as a manual option
+    if (savedModel && !models.includes(savedModel)) {
+      sel.innerHTML = `<option value="${esc(savedModel)}" selected>${esc(savedModel)} (saved)</option>` + sel.innerHTML;
+    }
+    statusEl.textContent = `${models.length} model${models.length===1?'':'s'} available`;
+  } catch(e) {
+    sel.innerHTML = `<option value="${savedModel||''}>${savedModel||'gemma4:latest'}</option>`;
+    statusEl.textContent = `Could not reach Ollama: ${esc(e.message)}`;
+  }
 }
 
 async function loadSettings() {
@@ -1060,7 +1097,13 @@ async function loadSettings() {
     // LLM fields per provider
     if (provider === 'ollama') {
       document.getElementById('set-ollama-url').value = d.base_url || 'http://localhost:11434';
-      document.getElementById('set-model').value = d.model || '';
+      // Populate dropdown then set saved value
+      await fetchOllamaModels();
+      if (d.model) {
+        const sel = document.getElementById('set-model');
+        // If saved model is in list, select it; otherwise it was prepended by fetchOllamaModels
+        for (const opt of sel.options) { if (opt.value === d.model) { sel.value = d.model; break; } }
+      }
     } else if (provider === 'anthropic') {
       if (d.api_key) document.getElementById('set-api-key-anthropic').value = d.api_key;
       document.getElementById('set-model-anthropic').value = d.model || 'claude-sonnet-4-6';
@@ -1479,7 +1522,7 @@ checkStatusAndNavigate();
 // Expose functions called from inline onclick attributes to global scope
 Object.assign(window, {
   startAuth, switchPanel, startExport, startReformat, saveSettings,
-  testLlmConnection, switchSettingsTab, onProviderChange,
+  testLlmConnection, switchSettingsTab, onProviderChange, fetchOllamaModels,
   tbOpenFolder, tbRerunExport, toggleReformat, toggleBulkRewrite,
   copyAuthCode, copyAuthUrl, openAuthUrl,
   resetAllNotes, showResetConfirm, hideResetConfirm,

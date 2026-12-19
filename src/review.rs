@@ -160,6 +160,7 @@ pub async fn run_server(
         .route("/api/open-folder", get(open_folder))
         .route("/api/open-url", get(open_url))
         .route("/api/llm-test", get(llm_test))
+        .route("/api/ollama-models", get(ollama_models))
         .with_state(state);
 
     // Bind first so we know the actual port before building the host-guard middleware.
@@ -1330,6 +1331,40 @@ async fn open_folder(
     // macOS: open in Finder
     let _ = std::process::Command::new("open").arg(&requested).spawn();
     (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
+}
+
+async fn ollama_models(State(state): State<SharedState>) -> impl IntoResponse {
+    let base_url = {
+        let lock = state.lock().await;
+        if lock.llm.provider == crate::ollama::LlmProvider::Ollama {
+            lock.llm.base_url.clone()
+        } else {
+            "http://localhost:11434".to_string()
+        }
+    };
+    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    let http = reqwest::Client::new();
+    match http.get(&url).timeout(std::time::Duration::from_secs(5)).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            match resp.json::<serde_json::Value>().await {
+                Ok(json) => {
+                    let models: Vec<String> = json["models"]
+                        .as_array()
+                        .unwrap_or(&vec![])
+                        .iter()
+                        .filter_map(|m| m["name"].as_str().map(str::to_string))
+                        .collect();
+                    Json(serde_json::json!({ "models": models })).into_response()
+                }
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+            }
+        }
+        Ok(resp) => (StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("Ollama returned {}", resp.status())}))).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]
