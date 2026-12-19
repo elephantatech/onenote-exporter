@@ -1242,7 +1242,6 @@ async fn save_settings(
     State(state): State<SharedState>,
     Json(body): Json<Settings>,
 ) -> impl IntoResponse {
-    use std::io::Write;
     let path = config_path();
     let json = match serde_json::to_string_pretty(&body) {
         Ok(s) => s,
@@ -1255,13 +1254,18 @@ async fn save_settings(
     let write_result: std::io::Result<()> = {
         #[cfg(unix)]
         {
+            use std::io::Write;
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             std::fs::OpenOptions::new()
                 .write(true).create(true).truncate(true)
                 .mode(0o600)
                 .open(&path)
                 .and_then(|mut f| {
-                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                    // Tighten permissions on any pre-existing file; warn on failure
+                    // rather than silently leaving API keys world-readable.
+                    if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+                        eprintln!("warning: failed to restrict config file permissions: {e}");
+                    }
                     f.write_all(json.as_bytes())
                 })
         }
@@ -1281,6 +1285,8 @@ async fn save_settings(
     lock.llm.model = body.model;
     lock.llm.api_key = body.api_key;
     lock.llm.num_ctx = body.num_ctx;
+    lock.logseq_dir = PathBuf::from(&body.logseq_dir);
+    lock.public_dir = PathBuf::from(&body.public_dir);
 
     (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
 }
