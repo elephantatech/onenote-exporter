@@ -1,4 +1,5 @@
 /target
 output/
 .env
-~/.onenote_exporter_token.json
+.DS_Store
+msal_token_cache.json

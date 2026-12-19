@@ -2,6 +2,18 @@
 
 Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown, review and rewrite notes with a local Ollama LLM (or Anthropic/OpenAI), and curate the best ones into a clean public knowledge base.
 
+## Screenshots
+
+| Auth | Export |
+|------|--------|
+| ![Auth panel](docs/screenshots/auth.png) | ![Export panel](docs/screenshots/export.png) |
+
+| Review | Settings (LLM) |
+|--------|---------------|
+| ![Review panel](docs/screenshots/review.png) | ![Settings panel](docs/screenshots/settings.png) |
+
+![Bulk Reformat panel](docs/screenshots/bulk_reformat.png)
+
 ## Quick start
 
 ```bash
