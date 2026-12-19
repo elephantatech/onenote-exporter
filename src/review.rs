@@ -1243,21 +1243,34 @@ async fn save_settings(
     Json(body): Json<Settings>,
 ) -> impl IntoResponse {
     use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let path = config_path();
     let json = match serde_json::to_string_pretty(&body) {
         Ok(s) => s,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
     };
-    // Write with owner-only permissions so API keys aren't world-readable
-    let write_result = std::fs::OpenOptions::new()
-        .write(true).create(true).truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .and_then(|mut f| {
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            f.write_all(json.as_bytes())
-        });
+
+    // Write config with owner-only permissions so API keys aren't world-readable.
+    // On non-Unix platforms (Windows) a plain write is used; Windows ACLs protect
+    // user-profile files by default.
+    let write_result: std::io::Result<()> = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            std::fs::OpenOptions::new()
+                .write(true).create(true).truncate(true)
+                .mode(0o600)
+                .open(&path)
+                .and_then(|mut f| {
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                    f.write_all(json.as_bytes())
+                })
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&path, json.as_bytes())
+        }
+    };
+
     if let Err(e) = write_result {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response();
     }
