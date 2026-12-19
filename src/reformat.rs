@@ -237,3 +237,78 @@ pub fn print_diff(original: &str, updated: &str, filename: &str) {
     let removed = orig_lines.iter().filter(|l| !new_lines.contains(l)).count();
     println!("  {} — +{} lines, -{} lines", filename, added, removed);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // is_tech_note ----------------------------------------------------------------
+
+    #[test]
+    fn tech_note_detects_fenced_code_block() {
+        assert!(is_tech_note("Some text\n```bash\necho hi\n```\n"));
+    }
+
+    #[test]
+    fn tech_note_detects_indented_shell_prompt() {
+        assert!(is_tech_note("Steps:\n    $ apt-get install vim\n"));
+    }
+
+    #[test]
+    fn tech_note_ignores_bare_double_dash_in_prose() {
+        assert!(!is_tech_note("I went to the store -- it was closed."));
+    }
+
+    #[test]
+    fn tech_note_ignores_plain_dollar_in_sentence() {
+        assert!(!is_tech_note("It costs $5 and $ alone is not a prompt."));
+    }
+
+    #[test]
+    fn tech_note_false_for_plain_prose() {
+        assert!(!is_tech_note("Just a regular meeting note with no code."));
+    }
+
+    // split_props -----------------------------------------------------------------
+
+    #[test]
+    fn split_props_separates_logseq_properties() {
+        let content = "title:: Hello\ntags:: rust\n\nBody text here.\n";
+        let (props, body) = split_props(content);
+        assert!(props.contains("title:: Hello"));
+        assert!(props.contains("tags:: rust"));
+        assert!(body.contains("Body text here."));
+        assert!(!body.contains("title::"));
+    }
+
+    #[test]
+    fn split_props_handles_no_properties() {
+        let content = "No properties here.\nJust body.\n";
+        let (props, body) = split_props(content);
+        assert!(props.is_empty());
+        assert_eq!(body, content);
+    }
+
+    #[test]
+    fn split_props_handles_crlf_line_endings() {
+        let content = "title:: CRLF note\r\ntags:: test\r\n\r\nBody.\r\n";
+        let (props, body) = split_props(content);
+        assert!(props.contains("title::"));
+        assert!(body.contains("Body."));
+    }
+
+    #[test]
+    fn split_props_roundtrips_content() {
+        let content = "title:: Test\ntags:: alpha\n\nBody content.\n";
+        let (props, body) = split_props(content);
+        assert_eq!(format!("{}{}", props, body), content);
+    }
+
+    #[test]
+    fn split_props_property_at_eof_no_body() {
+        let content = "title:: No body";
+        let (props, body) = split_props(content);
+        assert!(props.contains("title::"));
+        assert!(body.is_empty());
+    }
+}

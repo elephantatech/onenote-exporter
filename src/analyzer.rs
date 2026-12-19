@@ -183,3 +183,73 @@ fn parse_field(text: &str, field: &str) -> Option<String> {
         .find(|l| l.to_uppercase().starts_with(&pat.to_uppercase()))
         .map(|l| l[pat.len()..].trim().to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_page(title: &str) -> crate::onenote::Page {
+        crate::onenote::Page {
+            id: "test-id".to_string(),
+            title: title.to_string(),
+            created: "2024-01-01".to_string(),
+            modified: "2024-01-01".to_string(),
+            section_name: "TestSection".to_string(),
+            notebook_name: "TestNotebook".to_string(),
+            content_url: "https://example.com".to_string(),
+            html: String::new(),
+        }
+    }
+
+    // heuristic_score / analyze_heuristic ----------------------------------------
+
+    #[test]
+    fn private_keyword_blocks_public() {
+        let result = analyze_heuristic(dummy_page("My Passwords"), "password: hunter2");
+        assert!(!result.is_public);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn pii_email_blocks_public() {
+        let body = "Contact me at user@example.com for details.";
+        let result = analyze_heuristic(dummy_page("Contact Info"), body);
+        assert!(!result.is_public);
+    }
+
+    #[test]
+    fn tech_tutorial_scores_as_public() {
+        let body = "## How to install Rust\n\n```bash\ncurl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\n```\nThis guide explains how to set up and configure Rust on your machine.\nFollow these steps to install and troubleshoot common issues.";
+        let result = analyze_heuristic(dummy_page("Install Rust Guide"), body);
+        assert!(result.is_public, "confidence was {}", result.confidence);
+        assert!(result.confidence >= PUBLIC_THRESHOLD);
+    }
+
+    #[test]
+    fn short_empty_note_is_not_public() {
+        let result = analyze_heuristic(dummy_page("Todo"), "Buy milk");
+        assert!(!result.is_public);
+    }
+
+    #[test]
+    fn sanitise_category_allows_valid() {
+        assert_eq!(sanitise_category("linux"), Some("linux".to_string()));
+        assert_eq!(sanitise_category("dev-tools"), Some("dev-tools".to_string()));
+        assert_eq!(sanitise_category("  Rust  "), Some("rust".to_string()));
+    }
+
+    #[test]
+    fn sanitise_category_rejects_invalid() {
+        assert_eq!(sanitise_category("../../etc"), None);   // slashes
+        assert_eq!(sanitise_category("rm -rf"), None);      // spaces
+        assert_eq!(sanitise_category("a".repeat(33).as_str()), None); // too long
+        assert_eq!(sanitise_category(""), None);
+    }
+
+    #[test]
+    fn aws_access_key_blocks_public() {
+        let body = "My AWS key is AKIAIOSFODNN7EXAMPLE and secret is abc123";
+        let result = analyze_heuristic(dummy_page("AWS Setup"), body);
+        assert!(!result.is_public);
+    }
+}
