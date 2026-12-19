@@ -1082,7 +1082,10 @@ async function fetchOllamaModels() {
     }
     statusEl.textContent = `${models.length} model${models.length===1?'':'s'} available`;
   } catch(e) {
-    sel.innerHTML = `<option value="${savedModel||''}>${savedModel||'gemma4:latest'}</option>`;
+    const fallbackOpt = document.createElement('option');
+    fallbackOpt.value = savedModel || '';
+    fallbackOpt.textContent = savedModel || 'gemma4:latest';
+    sel.replaceChildren(fallbackOpt);
     statusEl.textContent = `Could not reach Ollama: ${esc(e.message)}`;
   }
 }
