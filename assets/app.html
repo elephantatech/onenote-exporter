@@ -834,7 +834,7 @@ async function selectNote(id) {
     document.getElementById('info-title').textContent = note.title;
     document.getElementById('info-sub').textContent =
       `${note.notebook} / ${note.section} · ${note.category||'uncategorised'}`;
-    document.getElementById('model-input').value = note.model || document.getElementById('model-input').value;
+    // Model is now set globally in Settings; no per-note override needed
     setRevStatus('');
   } catch(e) {
     setRevStatus('Error loading note','var(--red)');
@@ -893,7 +893,7 @@ async function rewrite() {
   if (currentId===null||isStreaming) return;
   const prompt = document.getElementById('prompt').value.trim();
   if (!prompt) {document.getElementById('prompt').focus();setRevStatus('Enter a prompt first');return;}
-  const model = document.getElementById('model-input').value.trim()||'gemma4:latest';
+  const model = (document.getElementById('set-model')?.value || '').trim() || 'gemma4:latest';
   isStreaming=true;setRevButtons(false);setRevStatus('Rewriting…','var(--accent)');
   renderPreview('',true);
   let accumulated='',buffer='';
