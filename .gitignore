@@ -3,3 +3,4 @@ output/
 .env
 .DS_Store
 msal_token_cache.json
+social/
