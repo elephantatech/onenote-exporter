@@ -16,7 +16,6 @@ pub fn run(
     public_dir: PathBuf,
     model: String,
     ollama_url: String,
-    port: u16,
 ) -> Result<()> {
     // Port 0 → OS picks an ephemeral port; eliminates port-squatting risk.
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<(u16, String)>();

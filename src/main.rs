@@ -24,10 +24,6 @@ struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
 
-    /// Port for the local server (desktop app + review UI)
-    #[arg(long, global = true, default_value_t = 8080)]
-    port: u16,
-
     /// Ollama model to use
     #[arg(long, global = true, default_value = "gemma4:latest")]
     model: String,
@@ -61,14 +57,6 @@ enum Cmd {
     /// Clear the saved Microsoft authentication token
     Logout,
 
-    /// Start the interactive note review UI (browser-based)
-    Review {
-        #[arg(long, default_value = "output/logseq")]
-        logseq_dir: PathBuf,
-        #[arg(long, default_value = "output/public")]
-        public_dir: PathBuf,
-    },
-
     /// Bulk reformat or add explanations to exported notes
     Reformat {
         #[arg(long, default_value = "output/logseq")]
@@ -95,7 +83,6 @@ fn main() -> Result<()> {
                 PathBuf::from("output/public"),
                 cli.model,
                 cli.ollama_url,
-                cli.port,
             )
         }
 
@@ -103,12 +90,12 @@ fn main() -> Result<()> {
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?
-                .block_on(dispatch(cmd, cli.port, cli.model, cli.ollama_url))
+                .block_on(dispatch(cmd, cli.model, cli.ollama_url))
         }
     }
 }
 
-async fn dispatch(cmd: Cmd, port: u16, model: String, ollama_url: String) -> Result<()> {
+async fn dispatch(cmd: Cmd, model: String, ollama_url: String) -> Result<()> {
     let http = reqwest::Client::new();
 
     match cmd {
@@ -188,10 +175,6 @@ async fn dispatch(cmd: Cmd, port: u16, model: String, ollama_url: String) -> Res
             auth::clear_cache();
             println!("Token cache cleared.");
             Ok(())
-        }
-
-        Cmd::Review { logseq_dir, public_dir } => {
-            review::run(logseq_dir, public_dir, model, ollama_url, port).await
         }
 
         Cmd::Reformat { logseq_dir, mode, notebook, dry_run } => {

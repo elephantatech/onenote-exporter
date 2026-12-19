@@ -70,19 +70,7 @@ type SharedState = Arc<Mutex<ReviewState>>;
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
-/// CLI entry point: binds, opens browser, serves.
-pub async fn run(
-    logseq_dir: PathBuf,
-    public_dir: PathBuf,
-    model: String,
-    ollama_url: String,
-    port: u16,
-) -> Result<()> {
-    let llm = LlmConfig { model, base_url: ollama_url, ..LlmConfig::default() };
-    run_server(logseq_dir, public_dir, llm, port, None).await
-}
-
-/// Shared server logic used by both the CLI `review` command and the desktop app.
+/// Shared server logic used by both the desktop app and other callers.
 /// When `ready_tx` is `Some`, `(actual_port, launch_token)` is sent once the
 /// server is ready. The caller must use that token as `X-App-Token` on every
 /// request (via the `?t=` query param on first load in desktop mode).
