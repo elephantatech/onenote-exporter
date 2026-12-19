@@ -259,7 +259,7 @@
               <button onclick="showResetConfirm()" class="filter-btn" title="Reset all note statuses to Pending" style="flex:0;padding:4px 8px;color:var(--text2)">↺</button>
               <button id="btn-select-mode" onclick="toggleSelectMode()" class="filter-btn" title="Toggle multi-select for bulk rewrite" style="flex:0;padding:4px 8px">☐ Select</button>
             </div>
-            <div id="select-actions" style="display:none;padding:4px 8px 6px;border-bottom:1px solid var(--border);display:none;gap:6px;align-items:center;font-size:12px">
+            <div id="select-actions" style="display:none;padding:4px 8px 6px;border-bottom:1px solid var(--border);gap:6px;align-items:center;font-size:12px">
               <button onclick="selectAll()" class="btn-muted" style="font-size:11px;padding:2px 7px">All</button>
               <button onclick="deselectAll()" class="btn-muted" style="font-size:11px;padding:2px 7px">None</button>
               <span id="select-count" style="color:var(--text2);flex:1;text-align:right">0 selected</span>
@@ -1373,7 +1373,6 @@ function startBulkRewrite() {
 
 function confirmBulkRewrite() {
   document.getElementById('bulk-confirm').style.display = 'none';
-  document.getElementById('bulk-controls-idle').style.display = 'flex';
   const prompt = (document.getElementById('bulk-prompt').value || '').trim();
   const skipApproved = document.getElementById('bulk-skip-approved').checked;
   const skipRejected = document.getElementById('bulk-skip-rejected').checked;
@@ -1404,7 +1403,8 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected, skipB
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  const payload = { note_ids: noteIds, prompt, skip_approved: skipApproved, skip_rejected: skipRejected, skip_bulk_changed: skipBulk || false };
+  const model = document.getElementById('set-model')?.value || undefined;
+  const payload = { note_ids: noteIds, prompt, model, skip_approved: skipApproved, skip_rejected: skipRejected, skip_bulk_changed: skipBulk || false };
   const url = '/api/notes/bulk-rewrite?t=' + encodeURIComponent(_appToken);
 
   let currentLine = null;
@@ -1484,11 +1484,7 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected, skipB
           if (evt.completed > 0) {
             appendLog(`<span style="color:var(--text2)">Switch to the <strong>Bulk</strong> filter to review and approve changes.</span>`);
           }
-          bulkRunning = false;
-          document.getElementById('bulk-controls-running').style.display = 'none';
-          document.getElementById('bulk-controls-idle').style.display = 'flex';
-          await loadNotes();
-          // Auto-switch to Bulk filter if any notes were changed
+          // Auto-switch to Bulk filter if any notes were changed (cleanup handled by finally)
           if (evt.completed > 0) {
             const bulkBtn = document.querySelector('.filter-btn[data-filter="BulkChanged"]');
             setFilter('BulkChanged', bulkBtn);
@@ -1498,11 +1494,12 @@ async function runBulkRewrite(noteIds, prompt, skipApproved, skipRejected, skipB
     }
   } catch(e) {
     appendLog(`<span style="color:var(--red)">Connection error: ${esc(e.message)}</span>`);
+  } finally {
+    bulkRunning = false;
+    document.getElementById('bulk-controls-running').style.display = 'none';
+    document.getElementById('bulk-controls-idle').style.display = 'flex';
+    await loadNotes();
   }
-
-  bulkRunning = false;
-  document.getElementById('bulk-controls-running').style.display = 'none';
-  document.getElementById('bulk-controls-idle').style.display = 'flex';
 }
 
 async function pauseBulkRewrite() {

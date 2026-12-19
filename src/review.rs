@@ -584,10 +584,14 @@ async fn bulk_rewrite_start(
     Json(body): Json<BulkRewriteRequest>,
 ) -> impl IntoResponse {
     {
-        let lock = state.lock().await;
+        let mut lock = state.lock().await;
         if lock.bulk_rewrite_running {
             return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "bulk rewrite already running"}))));
         }
+        // Set the flag inside the same critical section to close the TOCTOU window.
+        lock.bulk_rewrite_running = true;
+        lock.bulk_rewrite_paused = false;
+        lock.bulk_rewrite_cancel = false;
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(256);
@@ -603,13 +607,6 @@ async fn bulk_rewrite_start(
     let skip_bulk_changed = body.skip_bulk_changed;
 
     tokio::spawn(async move {
-        // Mark running
-        {
-            let mut lock = state_clone.lock().await;
-            lock.bulk_rewrite_running = true;
-            lock.bulk_rewrite_paused = false;
-            lock.bulk_rewrite_cancel = false;
-        }
 
         // Collect the notes to process
         let (note_ids, llm, model) = {
@@ -764,7 +761,7 @@ async fn bulk_rewrite_start(
                 {
                     let mut lock = state_clone.lock().await;
                     if let Some(note) = lock.notes.iter_mut().find(|n| n.id == *note_id) {
-                        note.current_md = accumulated;
+                        note.current_md = trimmed.to_string();
                         note.status = NoteStatus::BulkChanged;
                     }
                 }
