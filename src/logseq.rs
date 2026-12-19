@@ -33,6 +33,7 @@ pub fn page_filename(page: &Page) -> String {
     )
 }
 
+#[allow(dead_code)]
 pub fn render_logseq_page(page: &Page, body: &str) -> String {
     render_logseq_page_scored(page, body, None, None)
 }
@@ -124,6 +125,7 @@ fn md_to_logseq_blocks(md: &str) -> String {
     out.join("\n")
 }
 
+#[allow(dead_code)]
 pub fn write_page(page: &Page, body: &str, graph_dir: &Path) -> Result<PathBuf> {
     write_page_scored(page, body, graph_dir, None, None)
 }

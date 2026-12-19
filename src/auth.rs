@@ -121,7 +121,7 @@ pub struct DeviceCodeInfo {
 
 /// Returns true if a valid (non-expired) token is cached locally.
 pub fn is_authenticated() -> bool {
-    load_cache().map_or(false, |c| c.expires_at > now_secs() + 60)
+    load_cache().is_some_and(|c| c.expires_at > now_secs() + 60)
 }
 
 /// Initiates a new device code flow and returns the info to show the user.
@@ -258,7 +258,7 @@ async fn device_code_flow(client: &reqwest::Client, client_id: &str) -> Result<S
         .json()
         .await?;
 
-    if let Some(err) = raw.get("error") {
+    if let Some(_err) = raw.get("error") {
         let desc = raw
             .get("error_description")
             .and_then(|v| v.as_str())

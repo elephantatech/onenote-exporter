@@ -45,6 +45,7 @@ pub struct AnalysisResult {
     pub page: Page,
     pub is_public: bool,
     pub confidence: f32,
+    #[allow(dead_code)]
     pub reason: String,
     pub category: String,
 }

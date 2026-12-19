@@ -37,6 +37,7 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    #[allow(dead_code)]
     pub fn completion_url(&self) -> String {
         format!(
             "{}/v1/chat/completions",
@@ -160,6 +161,7 @@ pub fn completion_url(base: &str) -> String {
     format!("{}/v1/chat/completions", base.trim_end_matches('/'))
 }
 
+#[allow(dead_code)]
 pub fn chat_url(base: &str) -> String {
     format!("{}/api/chat", base.trim_end_matches('/'))
 }

@@ -21,6 +21,7 @@ pub enum ReformatEvent {
     Done {
         processed: usize,
     },
+    #[allow(dead_code)]
     Error(String),
 }
 
@@ -44,7 +45,7 @@ pub async fn run(cfg: ReformatConfig, tx: Option<mpsc::Sender<ReformatEvent>>) -
 
     let mut entries: Vec<_> = std::fs::read_dir(&pages_dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
         .collect();
     entries.sort_by_key(|e| e.file_name());
 

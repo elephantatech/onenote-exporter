@@ -23,6 +23,7 @@ pub enum ExportEvent {
         total: usize,
         public_count: usize,
     },
+    #[allow(dead_code)]
     Error(String),
 }
 
@@ -158,6 +159,7 @@ pub async fn run(
 }
 
 /// Download all embedded Graph resource images, save locally, return rewritten HTML.
+#[allow(clippy::too_many_arguments)]
 async fn extract_and_localise_images(
     html: &str,
     page_id: &str,
@@ -265,6 +267,7 @@ async fn extract_and_localise_images(
     (result, count)
 }
 
+#[allow(dead_code)]
 pub fn write_public_note(
     result: &analyzer::AnalysisResult,
     md: &str,
@@ -315,6 +318,7 @@ pub fn write_public_note(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn sanitise_dirname(raw: &str) -> Option<String> {
     let c = raw.trim().to_lowercase();
     if c.is_empty() || c.len() > 32 {
@@ -327,6 +331,7 @@ pub fn sanitise_dirname(raw: &str) -> Option<String> {
     }
 }
 
+#[allow(dead_code)]
 pub fn yaml_quote(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")

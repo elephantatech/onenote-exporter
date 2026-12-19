@@ -63,6 +63,7 @@ struct ReviewState {
     auth_poll_interval: u64,
     auth_expires_at: u64,
     /// Per-launch secret; checked on every request in desktop mode.
+    #[allow(dead_code)]
     app_token: Option<String>,
 }
 
@@ -208,7 +209,11 @@ fn yaml_quote(s: &str) -> String {
 
 // ── Note loading ──────────────────────────────────────────────────────────────
 
-fn load_notes(logseq_dir: &PathBuf, public_dir: &PathBuf, model: &str) -> Result<Vec<NoteEntry>> {
+fn load_notes(
+    logseq_dir: &std::path::Path,
+    public_dir: &std::path::Path,
+    model: &str,
+) -> Result<Vec<NoteEntry>> {
     let pages_dir = logseq_dir.join("pages");
     if !pages_dir.exists() {
         return Ok(Vec::new());
@@ -219,7 +224,7 @@ fn load_notes(logseq_dir: &PathBuf, public_dir: &PathBuf, model: &str) -> Result
 
     let mut entries: Vec<_> = std::fs::read_dir(&pages_dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
         .collect();
     entries.sort_by_key(|e| e.file_name());
 
@@ -302,7 +307,7 @@ fn split_logseq_props(content: &str) -> (std::collections::HashMap<String, Strin
     (props, body)
 }
 
-fn public_note_exists(public_dir: &PathBuf, category: &str, title: &str) -> bool {
+fn public_note_exists(public_dir: &std::path::Path, category: &str, title: &str) -> bool {
     let slug = logseq::slugify(title);
     public_dir
         .join(category)
@@ -1106,6 +1111,7 @@ async fn get_status(State(state): State<SharedState>) -> impl IntoResponse {
 }
 
 #[derive(Serialize)]
+#[allow(dead_code)]
 struct AuthStartResponse {
     user_code: String,
     verification_uri: String,
