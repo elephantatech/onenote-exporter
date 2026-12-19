@@ -6,8 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::onenote::Page;
 
-static RE_BAD_CHARS: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
+static RE_BAD_CHARS: Lazy<Regex> = Lazy::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
 static RE_WHITESPACE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\s_]+").unwrap());
 static RE_HEADING: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(#{1,6})\s+(.+)").unwrap());
 static RE_BULLET: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\s*)[-*+]\s+(.+)").unwrap());
@@ -18,7 +17,11 @@ pub fn slugify(text: &str) -> String {
     let s = RE_BAD_CHARS.replace_all(&normalized, "_");
     let s = RE_WHITESPACE.replace_all(&s, "_");
     let s = s.trim_matches('_').to_string();
-    if s.is_empty() { "untitled".to_string() } else { s }
+    if s.is_empty() {
+        "untitled".to_string()
+    } else {
+        s
+    }
 }
 
 pub fn page_filename(page: &Page) -> String {
@@ -139,7 +142,10 @@ pub fn write_page_scored(
     if path.exists() {
         return Ok(path);
     }
-    std::fs::write(&path, render_logseq_page_scored(page, body, public_confidence, category))?;
+    std::fs::write(
+        &path,
+        render_logseq_page_scored(page, body, public_confidence, category),
+    )?;
     Ok(path)
 }
 

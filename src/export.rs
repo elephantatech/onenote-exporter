@@ -5,7 +5,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use tokio::sync::mpsc;
 
-use crate::{analyzer, auth, converter, logseq, onenote, ollama};
+use crate::{analyzer, auth, converter, logseq, ollama, onenote};
 
 // Matches OneNote Graph resource URLs embedded in page HTML.
 static GRAPH_RESOURCE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -13,8 +13,16 @@ static GRAPH_RESOURCE_RE: Lazy<Regex> = Lazy::new(|| {
 });
 
 pub enum ExportEvent {
-    Progress { notebook: String, section: String, title: String, count: usize },
-    Done { total: usize, public_count: usize },
+    Progress {
+        notebook: String,
+        section: String,
+        title: String,
+        count: usize,
+    },
+    Done {
+        total: usize,
+        public_count: usize,
+    },
     Error(String),
 }
 
@@ -71,12 +79,14 @@ pub async fn run(
                 total += 1;
 
                 if let Some(ref t) = tx {
-                    let _ = t.send(ExportEvent::Progress {
-                        notebook: nb.name.clone(),
-                        section: sec.name.clone(),
-                        title: page.title.clone(),
-                        count: total,
-                    }).await;
+                    let _ = t
+                        .send(ExportEvent::Progress {
+                            notebook: nb.name.clone(),
+                            section: sec.name.clone(),
+                            title: page.title.clone(),
+                            count: total,
+                        })
+                        .await;
                 }
 
                 page.html = match client.get_page_html(&page.content_url).await {
@@ -89,7 +99,17 @@ pub async fn run(
 
                 // Extract and save embedded images; rewrite HTML to use local paths.
                 let (processed_html, _img_count) = if !cfg.dry_run && !cfg.public_only {
-                    extract_and_localise_images(&page.html, &page.id, &token, &http, &assets_dir, &cfg.ollama_url, &cfg.model, cfg.use_ollama).await
+                    extract_and_localise_images(
+                        &page.html,
+                        &page.id,
+                        &token,
+                        &http,
+                        &assets_dir,
+                        &cfg.ollama_url,
+                        &cfg.model,
+                        cfg.use_ollama,
+                    )
+                    .await
                 } else {
                     (page.html.clone(), 0)
                 };
@@ -100,7 +120,8 @@ pub async fn run(
                 // properties. We never auto-write to public_dir — only an explicit
                 // Approve action in the Review UI does that.
                 let result = if cfg.use_ollama {
-                    analyzer::analyze_with_ollama(page, &md, &http, &cfg.model, &cfg.ollama_url).await
+                    analyzer::analyze_with_ollama(page, &md, &http, &cfg.model, &cfg.ollama_url)
+                        .await
                 } else {
                     analyzer::analyze_heuristic(page, &md)
                 };
@@ -111,7 +132,9 @@ pub async fn run(
 
                 if !cfg.dry_run && !cfg.public_only {
                     logseq::write_page_scored(
-                        &result.page, &md, &cfg.logseq_dir,
+                        &result.page,
+                        &md,
+                        &cfg.logseq_dir,
                         Some(result.confidence),
                         Some(&result.category),
                     )?;
@@ -123,7 +146,12 @@ pub async fn run(
     }
 
     if let Some(ref t) = tx {
-        let _ = t.send(ExportEvent::Done { total, public_count }).await;
+        let _ = t
+            .send(ExportEvent::Done {
+                total,
+                public_count,
+            })
+            .await;
     }
 
     Ok(())
@@ -183,9 +211,9 @@ async fn extract_and_localise_images(
             .and_then(|ct| {
                 let ct = ct.split(';').next().unwrap_or("").trim();
                 match ct {
-                    "image/png"  => Some("png"),
+                    "image/png" => Some("png"),
                     "image/jpeg" => Some("jpg"),
-                    "image/gif"  => Some("gif"),
+                    "image/gif" => Some("gif"),
                     "image/webp" => Some("webp"),
                     "image/svg+xml" => Some("svg"),
                     _ => None,
@@ -222,7 +250,11 @@ async fn extract_and_localise_images(
             // Best-effort: replace empty alt with the description
             result = result.replacen(
                 &format!("src=\"{}\" alt=\"\"", relative),
-                &format!("src=\"{}\" alt=\"{}\"", relative, alt.replace('"', "&quot;")),
+                &format!(
+                    "src=\"{}\" alt=\"{}\"",
+                    relative,
+                    alt.replace('"', "&quot;")
+                ),
                 1,
             );
         }
@@ -238,8 +270,7 @@ pub fn write_public_note(
     md: &str,
     public_dir: &Path,
 ) -> Result<()> {
-    let safe_category = sanitise_dirname(&result.category)
-        .unwrap_or_else(|| "general".to_string());
+    let safe_category = sanitise_dirname(&result.category).unwrap_or_else(|| "general".to_string());
 
     let canonical_base = public_dir.canonicalize()?;
     let cat_dir = canonical_base.join(&safe_category);
@@ -259,10 +290,9 @@ pub fn write_public_note(
     let already_exists = std::fs::read_dir(&canonical_base)
         .ok()
         .map(|entries| {
-            entries.flatten().any(|entry| {
-                entry.path().is_dir()
-                    && entry.path().join(&filename).exists()
-            })
+            entries
+                .flatten()
+                .any(|entry| entry.path().is_dir() && entry.path().join(&filename).exists())
         })
         .unwrap_or(false);
     if already_exists || cat_dir.join(&filename).exists() {
@@ -287,8 +317,14 @@ pub fn write_public_note(
 
 pub fn sanitise_dirname(raw: &str) -> Option<String> {
     let c = raw.trim().to_lowercase();
-    if c.is_empty() || c.len() > 32 { return None; }
-    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') { Some(c) } else { None }
+    if c.is_empty() || c.len() > 32 {
+        return None;
+    }
+    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+        Some(c)
+    } else {
+        None
+    }
 }
 
 pub fn yaml_quote(s: &str) -> String {

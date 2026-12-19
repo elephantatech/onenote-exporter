@@ -24,7 +24,11 @@ fn read_client_id_from_config() -> Option<String> {
     let data = std::fs::read_to_string(path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&data).ok()?;
     let id = v.get("client_id")?.as_str()?.trim().to_string();
-    if id.is_empty() { None } else { Some(id) }
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
 }
 // consumers tenant = personal Microsoft accounts only. Use "common" for work/school accounts.
 const AUTHORITY: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
@@ -134,7 +138,8 @@ pub async fn start_device_flow(client: &reqwest::Client) -> Result<DeviceCodeInf
         .await?;
 
     if let Some(_err) = raw.get("error") {
-        let desc = raw.get("error_description")
+        let desc = raw
+            .get("error_description")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
         return Err(anyhow!("Microsoft auth error: {}", desc));
@@ -154,7 +159,10 @@ pub async fn start_device_flow(client: &reqwest::Client) -> Result<DeviceCodeInf
 
 /// Polls the token endpoint once. Returns `Ok(None)` if still pending,
 /// `Ok(Some(token))` when authenticated, or an error if expired/denied.
-pub async fn poll_device_flow(client: &reqwest::Client, device_code: &str) -> Result<Option<String>> {
+pub async fn poll_device_flow(
+    client: &reqwest::Client,
+    device_code: &str,
+) -> Result<Option<String>> {
     let client_id = effective_client_id();
 
     let resp: TokenResponse = client
@@ -177,7 +185,10 @@ pub async fn poll_device_flow(client: &reqwest::Client, device_code: &str) -> Re
     }
 
     let cache = TokenCache {
-        access_token: resp.access_token.clone().ok_or_else(|| anyhow!("No access token"))?,
+        access_token: resp
+            .access_token
+            .clone()
+            .ok_or_else(|| anyhow!("No access token"))?,
         refresh_token: resp.refresh_token,
         expires_at: now_secs() + resp.expires_in.unwrap_or(3600),
     };
@@ -230,7 +241,9 @@ async fn do_refresh(
     }
 
     Ok(TokenCache {
-        access_token: resp.access_token.ok_or_else(|| anyhow!("No access token in refresh response"))?,
+        access_token: resp
+            .access_token
+            .ok_or_else(|| anyhow!("No access token in refresh response"))?,
         refresh_token: resp.refresh_token,
         expires_at: now_secs() + resp.expires_in.unwrap_or(3600),
     })
@@ -246,7 +259,8 @@ async fn device_code_flow(client: &reqwest::Client, client_id: &str) -> Result<S
         .await?;
 
     if let Some(err) = raw.get("error") {
-        let desc = raw.get("error_description")
+        let desc = raw
+            .get("error_description")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
         // Friendly hint for the most common setup mistake
@@ -299,7 +313,10 @@ async fn device_code_flow(client: &reqwest::Client, client_id: &str) -> Result<S
         eprintln!("  scope: {}", granted_scope);
 
         let cache = TokenCache {
-            access_token: resp.access_token.clone().ok_or_else(|| anyhow!("No access token"))?,
+            access_token: resp
+                .access_token
+                .clone()
+                .ok_or_else(|| anyhow!("No access token"))?,
             refresh_token: resp.refresh_token,
             expires_at: now_secs() + resp.expires_in.unwrap_or(3600),
         };

@@ -30,8 +30,14 @@ pub const PUBLIC_THRESHOLD: f32 = 0.4;
 /// Accepts only lowercase alphanumeric + hyphen, max 32 chars.
 fn sanitise_category(raw: &str) -> Option<String> {
     let c = raw.trim().to_lowercase();
-    if c.is_empty() || c.len() > 32 { return None; }
-    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') { Some(c) } else { None }
+    if c.is_empty() || c.len() > 32 {
+        return None;
+    }
+    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+        Some(c)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -44,29 +50,63 @@ pub struct AnalysisResult {
 }
 
 fn blocked(page: Page, reason: &str) -> AnalysisResult {
-    AnalysisResult { page, is_public: false, confidence: 0.0, reason: reason.to_string(), category: "private".to_string() }
+    AnalysisResult {
+        page,
+        is_public: false,
+        confidence: 0.0,
+        reason: reason.to_string(),
+        category: "private".to_string(),
+    }
 }
 
-pub fn has_private(text: &str) -> bool { PRIVATE_RE.is_match(text) }
-pub fn has_pii(text: &str)     -> bool { PII_RE.is_match(text) }
+pub fn has_private(text: &str) -> bool {
+    PRIVATE_RE.is_match(text)
+}
+pub fn has_pii(text: &str) -> bool {
+    PII_RE.is_match(text)
+}
 
 fn guess_category(text: &str) -> &'static str {
     let t = text.to_lowercase();
-    if t.contains("python") || t.contains("django") || t.contains("fastapi") { return "python"; }
-    if t.contains("javascript") || t.contains("typescript") || t.contains("react") { return "javascript"; }
-    if t.contains("docker") || t.contains("kubernetes") || t.contains("terraform") || t.contains("aws") { return "devops"; }
-    if t.contains(" git ") || t.contains("commit") || t.contains("pull request") { return "git"; }
-    if t.contains("linux") || t.contains("bash") || t.contains("shell") || t.contains("ssh") { return "linux"; }
-    if t.contains("sql") || t.contains("postgres") || t.contains("mysql") || t.contains("mongo") { return "database"; }
-    if t.contains("machine learning") || t.contains(" llm") || t.contains("prompt") { return "ai-ml"; }
-    if t.contains("workflow") || t.contains("productiv") || t.contains("automation") { return "productivity"; }
+    if t.contains("python") || t.contains("django") || t.contains("fastapi") {
+        return "python";
+    }
+    if t.contains("javascript") || t.contains("typescript") || t.contains("react") {
+        return "javascript";
+    }
+    if t.contains("docker")
+        || t.contains("kubernetes")
+        || t.contains("terraform")
+        || t.contains("aws")
+    {
+        return "devops";
+    }
+    if t.contains(" git ") || t.contains("commit") || t.contains("pull request") {
+        return "git";
+    }
+    if t.contains("linux") || t.contains("bash") || t.contains("shell") || t.contains("ssh") {
+        return "linux";
+    }
+    if t.contains("sql") || t.contains("postgres") || t.contains("mysql") || t.contains("mongo") {
+        return "database";
+    }
+    if t.contains("machine learning") || t.contains(" llm") || t.contains("prompt") {
+        return "ai-ml";
+    }
+    if t.contains("workflow") || t.contains("productiv") || t.contains("automation") {
+        return "productivity";
+    }
     "general"
 }
 
 fn heuristic_score(title: &str, body: &str) -> (f32, String, &'static str) {
     let combined = format!("{}\n{}", title, body).to_lowercase();
     if has_private(&combined) {
-        return (0.0, "contains private/sensitive information".to_string(), "private");
+        return (
+            0.0,
+            "contains private/sensitive information".to_string(),
+            "private",
+        );
     }
     let kw_hits = PUBLIC_KW.find_iter(&combined).count();
     let has_code = body.contains("```") || body.lines().any(|l| l.starts_with("    "));
@@ -74,19 +114,44 @@ fn heuristic_score(title: &str, body: &str) -> (f32, String, &'static str) {
     let word_count = body.split_whitespace().count();
     let mut score: f32 = 0.0;
     let mut reasons = Vec::new();
-    if kw_hits >= 3      { score += 0.4;  reasons.push(format!("{} public-worthy keywords", kw_hits)); }
-    else if kw_hits >= 1 { score += 0.2;  reasons.push(format!("{} public-worthy keyword(s)", kw_hits)); }
-    if has_code          { score += 0.25; reasons.push("contains code blocks".to_string()); }
-    if has_headers       { score += 0.15; reasons.push("well-structured with headers".to_string()); }
-    if word_count > 200  { score += 0.15; reasons.push(format!("substantial content ({} words)", word_count)); }
-    else if word_count > 50 { score += 0.05; }
-    let reason = if reasons.is_empty() { "minimal public value detected".to_string() } else { reasons.join("; ") };
+    if kw_hits >= 3 {
+        score += 0.4;
+        reasons.push(format!("{} public-worthy keywords", kw_hits));
+    } else if kw_hits >= 1 {
+        score += 0.2;
+        reasons.push(format!("{} public-worthy keyword(s)", kw_hits));
+    }
+    if has_code {
+        score += 0.25;
+        reasons.push("contains code blocks".to_string());
+    }
+    if has_headers {
+        score += 0.15;
+        reasons.push("well-structured with headers".to_string());
+    }
+    if word_count > 200 {
+        score += 0.15;
+        reasons.push(format!("substantial content ({} words)", word_count));
+    } else if word_count > 50 {
+        score += 0.05;
+    }
+    let reason = if reasons.is_empty() {
+        "minimal public value detected".to_string()
+    } else {
+        reasons.join("; ")
+    };
     (score.min(1.0), reason, guess_category(&combined))
 }
 
 pub fn analyze_heuristic(page: Page, body: &str) -> AnalysisResult {
     let (score, reason, category) = heuristic_score(&page.title, body);
-    AnalysisResult { is_public: score >= PUBLIC_THRESHOLD, confidence: score, reason, category: category.to_string(), page }
+    AnalysisResult {
+        is_public: score >= PUBLIC_THRESHOLD,
+        confidence: score,
+        reason,
+        category: category.to_string(),
+        page,
+    }
 }
 
 pub async fn analyze_with_ollama(
@@ -99,10 +164,15 @@ pub async fn analyze_with_ollama(
     let combined = format!("{}\n{}", page.title, body);
 
     if has_private(&combined) {
-        return blocked(page, "contains private/sensitive information (gate 1: keywords)");
+        return blocked(
+            page,
+            "contains private/sensitive information (gate 1: keywords)",
+        );
     }
     let heuristic = analyze_heuristic(page.clone(), body);
-    if !heuristic.is_public { return heuristic; }
+    if !heuristic.is_public {
+        return heuristic;
+    }
 
     let excerpt = &body[..body.len().min(2000)];
     let req = CompletionRequest {
@@ -171,10 +241,19 @@ pub async fn analyze_with_ollama(
         .unwrap_or_else(|| heuristic.category.clone());
 
     if has_pii(&combined) {
-        return blocked(page, "contains structural PII (gate 2: email/SSN/card/key patterns)");
+        return blocked(
+            page,
+            "contains structural PII (gate 2: email/SSN/card/key patterns)",
+        );
     }
 
-    AnalysisResult { is_public: ai_public, confidence, reason, category, page }
+    AnalysisResult {
+        is_public: ai_public,
+        confidence,
+        reason,
+        category,
+        page,
+    }
 }
 
 fn parse_field(text: &str, field: &str) -> Option<String> {
@@ -234,14 +313,17 @@ mod tests {
     #[test]
     fn sanitise_category_allows_valid() {
         assert_eq!(sanitise_category("linux"), Some("linux".to_string()));
-        assert_eq!(sanitise_category("dev-tools"), Some("dev-tools".to_string()));
+        assert_eq!(
+            sanitise_category("dev-tools"),
+            Some("dev-tools".to_string())
+        );
         assert_eq!(sanitise_category("  Rust  "), Some("rust".to_string()));
     }
 
     #[test]
     fn sanitise_category_rejects_invalid() {
-        assert_eq!(sanitise_category("../../etc"), None);   // slashes
-        assert_eq!(sanitise_category("rm -rf"), None);      // spaces
+        assert_eq!(sanitise_category("../../etc"), None); // slashes
+        assert_eq!(sanitise_category("rm -rf"), None); // spaces
         assert_eq!(sanitise_category("a".repeat(33).as_str()), None); // too long
         assert_eq!(sanitise_category(""), None);
     }

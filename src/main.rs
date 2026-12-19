@@ -1,11 +1,11 @@
+mod analyzer;
 mod app;
 mod auth;
-mod analyzer;
 mod converter;
 mod export;
 mod logseq;
-mod onenote;
 mod ollama;
+mod onenote;
 mod reformat;
 mod review;
 
@@ -86,12 +86,10 @@ fn main() -> Result<()> {
             )
         }
 
-        Some(cmd) => {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?
-                .block_on(dispatch(cmd, cli.model, cli.ollama_url))
-        }
+        Some(cmd) => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(dispatch(cmd, cli.model, cli.ollama_url)),
     }
 }
 
@@ -117,22 +115,37 @@ async fn dispatch(cmd: Cmd, model: String, ollama_url: String) -> Result<()> {
             );
             spinner.enable_steady_tick(std::time::Duration::from_millis(80));
 
-            let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel::<export::ExportEvent>(64);
+            let (progress_tx, mut progress_rx) =
+                tokio::sync::mpsc::channel::<export::ExportEvent>(64);
 
             let spinner2 = spinner.clone();
             tokio::spawn(async move {
                 while let Some(evt) = progress_rx.recv().await {
                     match evt {
-                        export::ExportEvent::Progress { notebook, section, title, count } => {
+                        export::ExportEvent::Progress {
+                            notebook,
+                            section,
+                            title,
+                            count,
+                        } => {
                             spinner2.set_message(format!(
                                 "\x1b[36m{}\x1b[0m / {} / {} ({})",
-                                notebook, section, &title[..title.len().min(50)], count
+                                notebook,
+                                section,
+                                &title[..title.len().min(50)],
+                                count
                             ));
                         }
-                        export::ExportEvent::Done { total, public_count } => {
+                        export::ExportEvent::Done {
+                            total,
+                            public_count,
+                        } => {
                             spinner2.finish_and_clear();
                             println!("\x1b[32m✓ Exported {} pages\x1b[0m", total);
-                            println!("\x1b[33m★ {} notes flagged as public-worthy\x1b[0m\n", public_count);
+                            println!(
+                                "\x1b[33m★ {} notes flagged as public-worthy\x1b[0m\n",
+                                public_count
+                            );
                         }
                         export::ExportEvent::Error(msg) => {
                             spinner2.finish_and_clear();
@@ -177,10 +190,16 @@ async fn dispatch(cmd: Cmd, model: String, ollama_url: String) -> Result<()> {
             Ok(())
         }
 
-        Cmd::Reformat { logseq_dir, mode, notebook, dry_run } => {
+        Cmd::Reformat {
+            logseq_dir,
+            mode,
+            notebook,
+            dry_run,
+        } => {
             println!("\x1b[1mReformat Notes\x1b[0m  mode={:?}\n", mode);
 
-            let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel::<reformat::ReformatEvent>(64);
+            let (progress_tx, mut progress_rx) =
+                tokio::sync::mpsc::channel::<reformat::ReformatEvent>(64);
 
             tokio::spawn(async move {
                 while let Some(evt) = progress_rx.recv().await {

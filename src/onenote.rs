@@ -107,7 +107,11 @@ impl OneNoteClient {
                     401 => bail!("Unauthorized — run `onenote-export logout` and try again"),
                     403 => bail!("Forbidden — check the app has Notes.Read.All permission"),
                     s if !r.status().is_success() => {
-                        bail!("Graph API error {}: {}", s, r.text().await.unwrap_or_default())
+                        bail!(
+                            "Graph API error {}: {}",
+                            s,
+                            r.text().await.unwrap_or_default()
+                        )
                     }
                     _ => break r,
                 }
@@ -129,10 +133,20 @@ impl OneNoteClient {
         let raw: Vec<GNotebook> = self
             .get_all(&format!("{}/me/onenote/notebooks", GRAPH_BASE))
             .await?;
-        Ok(raw.into_iter().map(|n| Notebook { id: n.id, name: n.name }).collect())
+        Ok(raw
+            .into_iter()
+            .map(|n| Notebook {
+                id: n.id,
+                name: n.name,
+            })
+            .collect())
     }
 
-    pub async fn get_sections(&self, notebook_id: &str, notebook_name: &str) -> Result<Vec<Section>> {
+    pub async fn get_sections(
+        &self,
+        notebook_id: &str,
+        notebook_name: &str,
+    ) -> Result<Vec<Section>> {
         let raw: Vec<GSection> = self
             .get_all(&format!(
                 "{}/me/onenote/notebooks/{}/sections",

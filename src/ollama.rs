@@ -38,13 +38,19 @@ impl Default for LlmConfig {
 
 impl LlmConfig {
     pub fn completion_url(&self) -> String {
-        format!("{}/v1/chat/completions", self.base_url.trim_end_matches('/'))
+        format!(
+            "{}/v1/chat/completions",
+            self.base_url.trim_end_matches('/')
+        )
     }
 
     pub fn chat_url(&self) -> String {
         match self.provider {
             LlmProvider::Ollama => format!("{}/api/chat", self.base_url.trim_end_matches('/')),
-            _ => format!("{}/v1/chat/completions", self.base_url.trim_end_matches('/')),
+            _ => format!(
+                "{}/v1/chat/completions",
+                self.base_url.trim_end_matches('/')
+            ),
         }
     }
 }
@@ -66,9 +72,13 @@ pub async fn test_connection(cfg: &LlmConfig) -> Result<Vec<String>, String> {
                 return Err(format!("Ollama returned HTTP {}", resp.status()));
             }
             #[derive(Deserialize)]
-            struct Tags { models: Vec<TagModel> }
+            struct Tags {
+                models: Vec<TagModel>,
+            }
             #[derive(Deserialize)]
-            struct TagModel { name: String }
+            struct TagModel {
+                name: String,
+            }
             let tags: Tags = resp.json().await.map_err(|e| e.to_string())?;
             Ok(tags.models.into_iter().map(|m| m.name).collect())
         }
@@ -102,11 +112,7 @@ pub async fn test_connection(cfg: &LlmConfig) -> Result<Vec<String>, String> {
 
 /// Describe an image using Ollama's vision API (e.g. gemma4:latest).
 /// Returns a brief alt-text description, or an empty string on failure.
-pub async fn describe_image(
-    base_url: &str,
-    model: &str,
-    image_bytes: &[u8],
-) -> String {
+pub async fn describe_image(base_url: &str, model: &str, image_bytes: &[u8]) -> String {
     use base64::Engine as _;
     let b64 = base64::engine::general_purpose::STANDARD.encode(image_bytes);
 

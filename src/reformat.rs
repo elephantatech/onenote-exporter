@@ -13,8 +13,14 @@ pub enum ReformatMode {
 }
 
 pub enum ReformatEvent {
-    Progress { file: String, count: usize, total: usize },
-    Done { processed: usize },
+    Progress {
+        file: String,
+        count: usize,
+        total: usize,
+    },
+    Done {
+        processed: usize,
+    },
     Error(String),
 }
 
@@ -27,13 +33,13 @@ pub struct ReformatConfig {
     pub notebook_filter: Option<String>,
 }
 
-pub async fn run(
-    cfg: ReformatConfig,
-    tx: Option<mpsc::Sender<ReformatEvent>>,
-) -> Result<()> {
+pub async fn run(cfg: ReformatConfig, tx: Option<mpsc::Sender<ReformatEvent>>) -> Result<()> {
     let pages_dir = cfg.logseq_dir.join("pages");
     if !pages_dir.exists() {
-        anyhow::bail!("No pages found at {}. Run export first.", pages_dir.display());
+        anyhow::bail!(
+            "No pages found at {}. Run export first.",
+            pages_dir.display()
+        );
     }
 
     let mut entries: Vec<_> = std::fs::read_dir(&pages_dir)?
@@ -46,7 +52,10 @@ pub async fn run(
     if let Some(ref filter) = cfg.notebook_filter {
         let slug = filter.to_lowercase().replace(' ', "-");
         entries.retain(|e| {
-            e.file_name().to_string_lossy().to_lowercase().contains(&slug)
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .contains(&slug)
         });
     }
 
@@ -66,11 +75,13 @@ pub async fn run(
         processed += 1;
 
         if let Some(ref t) = tx {
-            let _ = t.send(ReformatEvent::Progress {
-                file: filename.clone(),
-                count: processed,
-                total,
-            }).await;
+            let _ = t
+                .send(ReformatEvent::Progress {
+                    file: filename.clone(),
+                    count: processed,
+                    total,
+                })
+                .await;
         }
 
         // Split Logseq property block from body before sending to the LLM.
@@ -79,8 +90,8 @@ pub async fn run(
 
         let updated_body = match cfg.mode {
             ReformatMode::Reformat => reformat_note(body, &http, &cfg.model, &cfg.ollama_url).await,
-            ReformatMode::Explain  => explain_note(body, &http, &cfg.model, &cfg.ollama_url).await,
-            ReformatMode::Both     => {
+            ReformatMode::Explain => explain_note(body, &http, &cfg.model, &cfg.ollama_url).await,
+            ReformatMode::Both => {
                 let r = reformat_note(body, &http, &cfg.model, &cfg.ollama_url).await;
                 explain_note(&r, &http, &cfg.model, &cfg.ollama_url).await
             }
@@ -116,7 +127,12 @@ pub async fn run(
 
 /// Sends note body to Ollama for structure cleanup: fix headers, normalize bullets,
 /// improve code block language tags. Returns original on failure.
-async fn reformat_note(content: &str, http: &reqwest::Client, model: &str, ollama_url: &str) -> String {
+async fn reformat_note(
+    content: &str,
+    http: &reqwest::Client,
+    model: &str,
+    ollama_url: &str,
+) -> String {
     let req = CompletionRequest {
         model: model.to_string(),
         stream: false,
@@ -137,12 +153,19 @@ async fn reformat_note(content: &str, http: &reqwest::Client, model: &str, ollam
         ],
     };
 
-    call_ollama(http, ollama_url, req).await.unwrap_or_else(|| content.to_string())
+    call_ollama(http, ollama_url, req)
+        .await
+        .unwrap_or_else(|| content.to_string())
 }
 
 /// For tech notes (those containing code blocks), adds brief explanations under
 /// each shell command or CLI flag as a blockquote. Returns original on failure.
-async fn explain_note(content: &str, http: &reqwest::Client, model: &str, ollama_url: &str) -> String {
+async fn explain_note(
+    content: &str,
+    http: &reqwest::Client,
+    model: &str,
+    ollama_url: &str,
+) -> String {
     if !is_tech_note(content) {
         return content.to_string();
     }
@@ -168,7 +191,9 @@ async fn explain_note(content: &str, http: &reqwest::Client, model: &str, ollama
         ],
     };
 
-    call_ollama(http, ollama_url, req).await.unwrap_or_else(|| content.to_string())
+    call_ollama(http, ollama_url, req)
+        .await
+        .unwrap_or_else(|| content.to_string())
 }
 
 fn is_tech_note(content: &str) -> bool {
@@ -178,7 +203,9 @@ fn is_tech_note(content: &str) -> bool {
         return true;
     }
     // Indented code block: a line that starts with 4+ spaces and contains a shell prompt
-    content.lines().any(|l| l.starts_with("    ") && (l.contains("$ ") || l.contains("# ")))
+    content
+        .lines()
+        .any(|l| l.starts_with("    ") && (l.contains("$ ") || l.contains("# ")))
 }
 
 /// Split a Logseq page into its property block and the rest of the body.
@@ -190,14 +217,21 @@ fn split_props(content: &str) -> (&str, &str) {
     let mut remaining = content;
     loop {
         // Find the end of the next line in the original bytes (handles LF and CRLF).
-        let line_end = remaining.find('\n').map(|i| i + 1).unwrap_or(remaining.len());
+        let line_end = remaining
+            .find('\n')
+            .map(|i| i + 1)
+            .unwrap_or(remaining.len());
         let line = &remaining[..line_end];
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.contains(":: ") || trimmed.ends_with("::") {
             end += line_end;
             remaining = &content[end..];
-            if line_end == remaining.len() + line_end { break; } // EOF
-            if remaining.is_empty() { break; }
+            if line_end == remaining.len() + line_end {
+                break;
+            } // EOF
+            if remaining.is_empty() {
+                break;
+            }
         } else {
             break;
         }
@@ -232,8 +266,8 @@ pub fn print_diff(original: &str, updated: &str, filename: &str) {
         return;
     }
     let orig_lines: Vec<&str> = original.lines().collect();
-    let new_lines: Vec<&str>  = updated.lines().collect();
-    let added   = new_lines.iter().filter(|l| !orig_lines.contains(l)).count();
+    let new_lines: Vec<&str> = updated.lines().collect();
+    let added = new_lines.iter().filter(|l| !orig_lines.contains(l)).count();
     let removed = orig_lines.iter().filter(|l| !new_lines.contains(l)).count();
     println!("  {} — +{} lines, -{} lines", filename, added, removed);
 }

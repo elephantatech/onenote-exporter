@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use axum::extract::{Path, State};
+use axum::http::Request;
 use axum::http::StatusCode;
+use axum::middleware::{self as axum_mw, Next};
 use axum::response::sse::{Event, Sse};
 use axum::response::{Html, IntoResponse};
-use axum::http::Request;
-use axum::middleware::{self as axum_mw, Next};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt as FuturesStreamExt;
@@ -86,13 +86,20 @@ pub async fn run_server(
 
     let notes = load_notes(&logseq_dir, &public_dir, &llm.model)?;
     let total = notes.len();
-    let pending = notes.iter().filter(|n| n.status == NoteStatus::Pending).count();
+    let pending = notes
+        .iter()
+        .filter(|n| n.status == NoteStatus::Pending)
+        .count();
 
     if ready_tx.is_none() {
         // CLI mode — print info to terminal
         println!("\x1b[1mOneNote Review UI\x1b[0m");
         println!("  {} notes loaded ({} pending review)", total, pending);
-        println!("  Model: {} ({})", llm.model, format!("{:?}", llm.provider).to_lowercase());
+        println!(
+            "  Model: {} ({})",
+            llm.model,
+            format!("{:?}", llm.provider).to_lowercase()
+        );
     }
 
     // Generate a 256-bit per-launch token from the OS CSPRNG for desktop mode.
@@ -156,8 +163,9 @@ pub async fn run_server(
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let actual_port = listener.local_addr()?.port();
 
-    let app = app
-        .layer(axum_mw::from_fn(move |req, next| host_guard(req, next, actual_port, token_for_guard.clone())));
+    let app = app.layer(axum_mw::from_fn(move |req, next| {
+        host_guard(req, next, actual_port, token_for_guard.clone())
+    }));
 
     if let Some(tx) = ready_tx {
         let _ = tx.send((actual_port, token_for_ready.unwrap_or_default()));
@@ -178,8 +186,14 @@ pub async fn run_server(
 /// Only lowercase alphanumeric + hyphen, max 32 chars.
 fn sanitise_dirname(raw: &str) -> Option<String> {
     let c = raw.trim().to_lowercase();
-    if c.is_empty() || c.len() > 32 { return None; }
-    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') { Some(c) } else { None }
+    if c.is_empty() || c.len() > 32 {
+        return None;
+    }
+    if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+        Some(c)
+    } else {
+        None
+    }
 }
 
 /// YAML double-quoted scalar: escapes backslash, double-quote, and control chars.
@@ -218,14 +232,18 @@ fn load_notes(logseq_dir: &PathBuf, public_dir: &PathBuf, model: &str) -> Result
         };
 
         let (props, md_body) = split_logseq_props(&content);
-        let title    = props.get("title").cloned().unwrap_or_else(|| stem(&filename));
+        let title = props
+            .get("title")
+            .cloned()
+            .unwrap_or_else(|| stem(&filename));
         let notebook = props.get("onenote-notebook").cloned().unwrap_or_default();
-        let section  = props.get("onenote-section").cloned().unwrap_or_default();
+        let section = props.get("onenote-section").cloned().unwrap_or_default();
         let category = props
             .get("onenote-category")
             .and_then(|v| sanitise_dirname(v))
             .unwrap_or_else(|| "general".to_string());
-        let confidence: f32 = props.get("public-confidence")
+        let confidence: f32 = props
+            .get("public-confidence")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.0);
 
@@ -263,7 +281,10 @@ fn split_logseq_props(content: &str) -> (std::collections::HashMap<String, Strin
     for line in content.lines() {
         if in_props {
             if let Some((k, v)) = line.split_once(":: ") {
-                props.insert(k.trim_start_matches("- ").to_lowercase().trim().to_string(), v.trim().to_string());
+                props.insert(
+                    k.trim_start_matches("- ").to_lowercase().trim().to_string(),
+                    v.trim().to_string(),
+                );
                 continue;
             }
             in_props = false;
@@ -283,7 +304,10 @@ fn split_logseq_props(content: &str) -> (std::collections::HashMap<String, Strin
 
 fn public_note_exists(public_dir: &PathBuf, category: &str, title: &str) -> bool {
     let slug = logseq::slugify(title);
-    public_dir.join(category).join(format!("{}.md", slug)).exists()
+    public_dir
+        .join(category)
+        .join(format!("{}.md", slug))
+        .exists()
 }
 
 fn stem(filename: &str) -> String {
@@ -305,10 +329,7 @@ async fn host_guard(
     port: u16,
     app_token: Option<String>,
 ) -> impl IntoResponse {
-    let allowed_hosts = [
-        format!("localhost:{}", port),
-        format!("127.0.0.1:{}", port),
-    ];
+    let allowed_hosts = [format!("localhost:{}", port), format!("127.0.0.1:{}", port)];
     let allowed_origins = [
         format!("http://localhost:{}", port),
         format!("http://127.0.0.1:{}", port),
@@ -322,14 +343,22 @@ async fn host_guard(
 
     // All methods — Host check defends against DNS rebinding on read endpoints.
     if !allowed_hosts.iter().any(|a| host == a.as_str()) {
-        return (StatusCode::FORBIDDEN, "requests must originate from localhost").into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            "requests must originate from localhost",
+        )
+            .into_response();
     }
 
     // Non-safe methods — additionally check Origin when present (CSRF defence).
     if !req.method().is_safe() {
         if let Some(origin) = req.headers().get("origin").and_then(|h| h.to_str().ok()) {
             if !allowed_origins.iter().any(|a| origin == a.as_str()) {
-                return (StatusCode::FORBIDDEN, "cross-origin requests are not allowed").into_response();
+                return (
+                    StatusCode::FORBIDDEN,
+                    "cross-origin requests are not allowed",
+                )
+                    .into_response();
             }
         }
         // Origin absent → non-browser or same-origin form; Host check above suffices.
@@ -347,7 +376,11 @@ async fn host_guard(
         let query_val = req.uri().query().and_then(|q| {
             q.split('&').find_map(|pair| {
                 let (k, v) = pair.split_once('=')?;
-                if k == "t" { Some(v.to_string()) } else { None }
+                if k == "t" {
+                    Some(v.to_string())
+                } else {
+                    None
+                }
             })
         });
         let provided = if !header_val.is_empty() {
@@ -358,7 +391,11 @@ async fn host_guard(
         // XOR-fold comparison; length is checked separately first (token length is
         // public — 64 hex chars — so the short-circuit leaks no secret).
         if provided.len() != expected.len()
-            || provided.bytes().zip(expected.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) != 0
+            || provided
+                .bytes()
+                .zip(expected.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                != 0
         {
             return (StatusCode::FORBIDDEN, "missing or invalid app token").into_response();
         }
@@ -404,14 +441,15 @@ async fn list_notes(State(state): State<SharedState>) -> impl IntoResponse {
     Json(items)
 }
 
-async fn get_note(
-    State(state): State<SharedState>,
-    Path(id): Path<usize>,
-) -> impl IntoResponse {
+async fn get_note(State(state): State<SharedState>, Path(id): Path<usize>) -> impl IntoResponse {
     let lock = state.lock().await;
     match lock.notes.iter().find(|n| n.id == id) {
         Some(n) => (StatusCode::OK, Json(serde_json::to_value(n).unwrap())).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"}))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "not found"})),
+        )
+            .into_response(),
     }
 }
 
@@ -436,7 +474,10 @@ async fn rewrite_note(
                 lock.llm.clone(),
             ),
             None => {
-                return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "note not found"}))));
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error": "note not found"})),
+                ));
             }
         }
     };
@@ -451,12 +492,17 @@ async fn rewrite_note(
             title, original_md, current_md, prompt
         )
     } else {
-        format!("Title: {}\n\n{}\n\n---\nInstruction: {}", title, current_md, prompt)
+        format!(
+            "Title: {}\n\n{}\n\n---\nInstruction: {}",
+            title, current_md, prompt
+        )
     };
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let stream = ReceiverStream::new(rx);
-    let sse_stream = TokioStreamExt::map(stream, |data| Ok::<Event, std::convert::Infallible>(Event::default().data(data)));
+    let sse_stream = TokioStreamExt::map(stream, |data| {
+        Ok::<Event, std::convert::Infallible>(Event::default().data(data))
+    });
 
     let state_clone = Arc::clone(&state);
 
@@ -490,7 +536,9 @@ async fn rewrite_note(
         let resp = match request_builder.send().await {
             Ok(r) => r,
             Err(e) => {
-                let _ = tx.send(serde_json::json!({"error": e.to_string()}).to_string()).await;
+                let _ = tx
+                    .send(serde_json::json!({"error": e.to_string()}).to_string())
+                    .await;
                 return;
             }
         };
@@ -503,7 +551,9 @@ async fn rewrite_note(
             let chunk = match chunk {
                 Ok(c) => c,
                 Err(e) => {
-                    let _ = tx.send(serde_json::json!({"error": e.to_string()}).to_string()).await;
+                    let _ = tx
+                        .send(serde_json::json!({"error": e.to_string()}).to_string())
+                        .await;
                     return;
                 }
             };
@@ -514,7 +564,9 @@ async fn rewrite_note(
                 let line = line_buf[..pos].trim().to_string();
                 line_buf = line_buf[pos + 1..].to_string();
 
-                if line.is_empty() { continue; }
+                if line.is_empty() {
+                    continue;
+                }
 
                 match serde_json::from_str::<ChatStreamChunk>(&line) {
                     Ok(chunk_data) => {
@@ -523,7 +575,9 @@ async fn rewrite_note(
                                 if !token.is_empty() {
                                     accumulated.push_str(token);
                                     let payload = serde_json::json!({"token": token}).to_string();
-                                    if tx.send(payload).await.is_err() { return; }
+                                    if tx.send(payload).await.is_err() {
+                                        return;
+                                    }
                                 }
                             }
                         }
@@ -557,8 +611,7 @@ async fn rewrite_note(
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
-        axum::response::sse::KeepAlive::new()
-            .interval(std::time::Duration::from_secs(15))
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
     ))
 }
 
@@ -577,7 +630,9 @@ struct BulkRewriteRequest {
     skip_bulk_changed: bool,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 async fn bulk_rewrite_start(
     State(state): State<SharedState>,
@@ -586,7 +641,10 @@ async fn bulk_rewrite_start(
     {
         let mut lock = state.lock().await;
         if lock.bulk_rewrite_running {
-            return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "bulk rewrite already running"}))));
+            return Err((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error": "bulk rewrite already running"})),
+            ));
         }
         // Set the flag inside the same critical section to close the TOCTOU window.
         lock.bulk_rewrite_running = true;
@@ -596,7 +654,9 @@ async fn bulk_rewrite_start(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(256);
     let stream = ReceiverStream::new(rx);
-    let sse_stream = TokioStreamExt::map(stream, |d| Ok::<Event, std::convert::Infallible>(Event::default().data(d)));
+    let sse_stream = TokioStreamExt::map(stream, |d| {
+        Ok::<Event, std::convert::Infallible>(Event::default().data(d))
+    });
 
     let state_clone = Arc::clone(&state);
     let prompt = body.prompt;
@@ -607,7 +667,6 @@ async fn bulk_rewrite_start(
     let skip_bulk_changed = body.skip_bulk_changed;
 
     tokio::spawn(async move {
-
         // Collect the notes to process
         let (note_ids, llm, model) = {
             let lock = state_clone.lock().await;
@@ -619,9 +678,15 @@ async fn bulk_rewrite_start(
             // Apply skip filters
             ids.retain(|id| {
                 if let Some(n) = lock.notes.iter().find(|n| n.id == *id) {
-                    if skip_approved    && n.status == NoteStatus::Approved    { return false; }
-                    if skip_rejected    && n.status == NoteStatus::Rejected    { return false; }
-                    if skip_bulk_changed && n.status == NoteStatus::BulkChanged { return false; }
+                    if skip_approved && n.status == NoteStatus::Approved {
+                        return false;
+                    }
+                    if skip_rejected && n.status == NoteStatus::Rejected {
+                        return false;
+                    }
+                    if skip_bulk_changed && n.status == NoteStatus::BulkChanged {
+                        return false;
+                    }
                 }
                 true
             });
@@ -630,7 +695,9 @@ async fn bulk_rewrite_start(
         };
 
         let total = note_ids.len();
-        let _ = tx.send(serde_json::json!({"type":"start","total":total}).to_string()).await;
+        let _ = tx
+            .send(serde_json::json!({"type":"start","total":total}).to_string())
+            .await;
 
         let http = reqwest::Client::new();
         let mut completed: usize = 0;
@@ -639,14 +706,21 @@ async fn bulk_rewrite_start(
         for (index, note_id) in note_ids.iter().enumerate() {
             // Cancel check
             if state_clone.lock().await.bulk_rewrite_cancel {
-                let _ = tx.send(serde_json::json!({"type":"cancelled","completed":completed,"total":total}).to_string()).await;
+                let _ = tx
+                    .send(
+                        serde_json::json!({"type":"cancelled","completed":completed,"total":total})
+                            .to_string(),
+                    )
+                    .await;
                 break;
             }
 
             // Pause loop
             loop {
                 let paused = state_clone.lock().await.bulk_rewrite_paused;
-                if !paused { break; }
+                if !paused {
+                    break;
+                }
                 if !was_paused {
                     let _ = tx.send(serde_json::json!({"type":"paused","completed":completed,"total":total}).to_string()).await;
                     was_paused = true;
@@ -654,7 +728,9 @@ async fn bulk_rewrite_start(
                 tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
             }
             if was_paused {
-                let _ = tx.send(serde_json::json!({"type":"resumed"}).to_string()).await;
+                let _ = tx
+                    .send(serde_json::json!({"type":"resumed"}).to_string())
+                    .await;
                 was_paused = false;
             }
 
@@ -667,10 +743,15 @@ async fn bulk_rewrite_start(
                 }
             };
 
-            let _ = tx.send(serde_json::json!({
-                "type": "start_note", "id": note_id, "title": title,
-                "index": index + 1, "total": total
-            }).to_string()).await;
+            let _ = tx
+                .send(
+                    serde_json::json!({
+                        "type": "start_note", "id": note_id, "title": title,
+                        "index": index + 1, "total": total
+                    })
+                    .to_string(),
+                )
+                .await;
 
             // Build prompt content
             let user_content = if original_md != current_md {
@@ -679,7 +760,10 @@ async fn bulk_rewrite_start(
                     title, original_md, current_md, prompt
                 )
             } else {
-                format!("Title: {}\n\n{}\n\n---\nInstruction: {}", title, current_md, prompt)
+                format!(
+                    "Title: {}\n\n{}\n\n---\nInstruction: {}",
+                    title, current_md, prompt
+                )
             };
 
             let req = ChatRequest {
@@ -705,7 +789,8 @@ async fn bulk_rewrite_start(
                 .json(&req)
                 .timeout(std::time::Duration::from_secs(300));
             if let Some(key) = &llm.api_key {
-                request_builder = request_builder.header("Authorization", format!("Bearer {}", key));
+                request_builder =
+                    request_builder.header("Authorization", format!("Bearer {}", key));
             }
 
             let resp = match request_builder.send().await {
@@ -732,7 +817,9 @@ async fn bulk_rewrite_start(
                 while let Some(pos) = line_buf.find('\n') {
                     let line = line_buf[..pos].trim().to_string();
                     line_buf = line_buf[pos + 1..].to_string();
-                    if line.is_empty() { continue; }
+                    if line.is_empty() {
+                        continue;
+                    }
                     if let Ok(chunk_data) = serde_json::from_str::<ChatStreamChunk>(&line) {
                         if let Some(msg) = &chunk_data.message {
                             if let Some(token) = &msg.content {
@@ -742,21 +829,33 @@ async fn bulk_rewrite_start(
                                 }
                             }
                         }
-                        if chunk_data.done { break 'stream; }
+                        if chunk_data.done {
+                            break 'stream;
+                        }
                     }
                 }
             }
 
             let trimmed = accumulated.trim();
             if trimmed.is_empty() {
-                let _ = tx.send(serde_json::json!({
-                    "type": "skip_note", "id": note_id, "reason": "empty response"
-                }).to_string()).await;
+                let _ = tx
+                    .send(
+                        serde_json::json!({
+                            "type": "skip_note", "id": note_id, "reason": "empty response"
+                        })
+                        .to_string(),
+                    )
+                    .await;
             } else if trimmed.eq_ignore_ascii_case("skip") {
                 // LLM signalled this note should be skipped
-                let _ = tx.send(serde_json::json!({
-                    "type": "skip_note", "id": note_id, "reason": "skipped by LLM"
-                }).to_string()).await;
+                let _ = tx
+                    .send(
+                        serde_json::json!({
+                            "type": "skip_note", "id": note_id, "reason": "skipped by LLM"
+                        })
+                        .to_string(),
+                    )
+                    .await;
             } else {
                 {
                     let mut lock = state_clone.lock().await;
@@ -766,10 +865,15 @@ async fn bulk_rewrite_start(
                     }
                 }
                 completed += 1;
-                let _ = tx.send(serde_json::json!({
-                    "type": "done_note", "id": note_id, "title": title,
-                    "index": index + 1, "total": total
-                }).to_string()).await;
+                let _ = tx
+                    .send(
+                        serde_json::json!({
+                            "type": "done_note", "id": note_id, "title": title,
+                            "index": index + 1, "total": total
+                        })
+                        .to_string(),
+                    )
+                    .await;
             }
         }
 
@@ -777,11 +881,15 @@ async fn bulk_rewrite_start(
             let mut lock = state_clone.lock().await;
             lock.bulk_rewrite_running = false;
         }
-        let _ = tx.send(serde_json::json!({"type":"done","completed":completed,"total":total}).to_string()).await;
+        let _ = tx
+            .send(
+                serde_json::json!({"type":"done","completed":completed,"total":total}).to_string(),
+            )
+            .await;
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
     ))
 }
 
@@ -821,30 +929,56 @@ async fn approve_note(
                 n.section.clone(),
                 lock.public_dir.clone(),
             ),
-            None => return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"}))).into_response(),
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error": "not found"})),
+                )
+                    .into_response()
+            }
         }
     }; // lock dropped here — filesystem I/O runs outside the lock
 
     // Security: validate category through allowlist BEFORE any filesystem call.
     let safe_category = match sanitise_dirname(&category) {
         Some(c) => c,
-        None => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "invalid category"}))).into_response(),
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "invalid category"})),
+            )
+                .into_response()
+        }
     };
 
     // Canonicalize the base dir first, then build the target path, then create.
     let canonical_base = match public_dir.canonicalize() {
         Ok(p) => p,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response()
+        }
     };
     let cat_dir = canonical_base.join(&safe_category);
 
     // Assert containment before creating anything.
     if !cat_dir.starts_with(&canonical_base) {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "invalid category path"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "invalid category path"})),
+        )
+            .into_response();
     }
 
     if let Err(e) = std::fs::create_dir_all(&cat_dir) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response();
     }
 
     let slug = logseq::slugify(&title);
@@ -871,7 +1005,11 @@ async fn approve_note(
 
     let filepath = cat_dir.join(format!("{}.md", slug));
     if let Err(e) = std::fs::write(&filepath, format!("{}{}", frontmatter, current_md)) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response();
     }
 
     // Re-acquire lock only to update in-memory status.
@@ -882,27 +1020,29 @@ async fn approve_note(
         }
     }
 
-    (StatusCode::OK, Json(serde_json::json!({"ok": true, "path": filepath.to_string_lossy()}))).into_response()
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"ok": true, "path": filepath.to_string_lossy()})),
+    )
+        .into_response()
 }
 
-async fn reject_note(
-    State(state): State<SharedState>,
-    Path(id): Path<usize>,
-) -> impl IntoResponse {
+async fn reject_note(State(state): State<SharedState>, Path(id): Path<usize>) -> impl IntoResponse {
     let mut lock = state.lock().await;
     match lock.notes.iter_mut().find(|n| n.id == id) {
         Some(n) => {
             n.status = NoteStatus::Rejected;
             (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
         }
-        None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"}))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "not found"})),
+        )
+            .into_response(),
     }
 }
 
-async fn reset_note(
-    State(state): State<SharedState>,
-    Path(id): Path<usize>,
-) -> impl IntoResponse {
+async fn reset_note(State(state): State<SharedState>, Path(id): Path<usize>) -> impl IntoResponse {
     let mut lock = state.lock().await;
     match lock.notes.iter_mut().find(|n| n.id == id) {
         Some(n) => {
@@ -910,20 +1050,26 @@ async fn reset_note(
             n.status = NoteStatus::Pending;
             (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
         }
-        None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"}))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "not found"})),
+        )
+            .into_response(),
     }
 }
 
-async fn reset_all_notes(
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
+async fn reset_all_notes(State(state): State<SharedState>) -> impl IntoResponse {
     let mut lock = state.lock().await;
     for note in lock.notes.iter_mut() {
         note.current_md = note.original_md.clone();
         note.status = NoteStatus::Pending;
     }
     let count = lock.notes.len();
-    (StatusCode::OK, Json(serde_json::json!({"ok": true, "reset": count}))).into_response()
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"ok": true, "reset": count})),
+    )
+        .into_response()
 }
 
 // ── Workflow handlers ─────────────────────────────────────────────────────────
@@ -942,7 +1088,11 @@ struct StatusResponse {
 
 async fn get_status(State(state): State<SharedState>) -> impl IntoResponse {
     let lock = state.lock().await;
-    let pending = lock.notes.iter().filter(|n| n.status == NoteStatus::Pending).count();
+    let pending = lock
+        .notes
+        .iter()
+        .filter(|n| n.status == NoteStatus::Pending)
+        .count();
     Json(StatusResponse {
         authenticated: auth::is_authenticated(),
         has_notes: !lock.notes.is_empty(),
@@ -975,14 +1125,22 @@ async fn auth_start(State(state): State<SharedState>) -> impl IntoResponse {
             lock.auth_device_code = Some(info.device_code.clone());
             lock.auth_poll_interval = info.interval;
             lock.auth_expires_at = now_secs + info.expires_in;
-            (StatusCode::OK, Json(serde_json::json!({
-                "user_code": info.user_code,
-                "verification_uri": info.verification_uri,
-                "expires_in": info.expires_in,
-                "interval": info.interval,
-            }))).into_response()
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "user_code": info.user_code,
+                    "verification_uri": info.verification_uri,
+                    "expires_in": info.expires_in,
+                    "interval": info.interval,
+                })),
+            )
+                .into_response()
         }
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -991,13 +1149,20 @@ async fn auth_poll(State(state): State<SharedState>) -> impl IntoResponse {
         let lock = state.lock().await;
         match &lock.auth_device_code {
             Some(dc) => (dc.clone(), lock.auth_poll_interval),
-            None => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "no active device flow"})))),
+            None => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({"error": "no active device flow"})),
+                ))
+            }
         }
     };
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(8);
     let stream = ReceiverStream::new(rx);
-    let sse_stream = TokioStreamExt::map(stream, |d| Ok::<Event, std::convert::Infallible>(Event::default().data(d)));
+    let sse_stream = TokioStreamExt::map(stream, |d| {
+        Ok::<Event, std::convert::Infallible>(Event::default().data(d))
+    });
 
     let state_clone = Arc::clone(&state);
     tokio::spawn(async move {
@@ -1008,14 +1173,23 @@ async fn auth_poll(State(state): State<SharedState>) -> impl IntoResponse {
                 Ok(Some(_)) => {
                     let mut lock = state_clone.lock().await;
                     lock.auth_device_code = None;
-                    let _ = tx.send(serde_json::json!({"status": "authenticated"}).to_string()).await;
+                    let _ = tx
+                        .send(serde_json::json!({"status": "authenticated"}).to_string())
+                        .await;
                     break;
                 }
                 Ok(None) => {
-                    let _ = tx.send(serde_json::json!({"status": "pending"}).to_string()).await;
+                    let _ = tx
+                        .send(serde_json::json!({"status": "pending"}).to_string())
+                        .await;
                 }
                 Err(e) => {
-                    let _ = tx.send(serde_json::json!({"status": "error", "message": e.to_string()}).to_string()).await;
+                    let _ = tx
+                        .send(
+                            serde_json::json!({"status": "error", "message": e.to_string()})
+                                .to_string(),
+                        )
+                        .await;
                     break;
                 }
             }
@@ -1023,7 +1197,7 @@ async fn auth_poll(State(state): State<SharedState>) -> impl IntoResponse {
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
     ))
 }
 
@@ -1031,16 +1205,24 @@ async fn export_start(State(state): State<SharedState>) -> impl IntoResponse {
     {
         let lock = state.lock().await;
         if lock.export_running {
-            return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "export already running"}))));
+            return Err((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error": "export already running"})),
+            ));
         }
         if !auth::is_authenticated() {
-            return Err((StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "not authenticated"}))));
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error": "not authenticated"})),
+            ));
         }
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let stream = ReceiverStream::new(rx);
-    let sse_stream = TokioStreamExt::map(stream, |d| Ok::<Event, std::convert::Infallible>(Event::default().data(d)));
+    let sse_stream = TokioStreamExt::map(stream, |d| {
+        Ok::<Event, std::convert::Infallible>(Event::default().data(d))
+    });
 
     let state_clone = Arc::clone(&state);
     tokio::spawn(async move {
@@ -1051,7 +1233,11 @@ async fn export_start(State(state): State<SharedState>) -> impl IntoResponse {
 
         let (logseq_dir, public_dir, llm_snap) = {
             let lock = state_clone.lock().await;
-            (lock.logseq_dir.clone(), lock.public_dir.clone(), lock.llm.clone())
+            (
+                lock.logseq_dir.clone(),
+                lock.public_dir.clone(),
+                lock.llm.clone(),
+            )
         };
 
         let cfg = export::ExportConfig {
@@ -1070,20 +1256,35 @@ async fn export_start(State(state): State<SharedState>) -> impl IntoResponse {
         tokio::spawn(async move {
             while let Some(evt) = progress_rx.recv().await {
                 let payload = match evt {
-                    export::ExportEvent::Progress { notebook, section, title, count } =>
-                        serde_json::json!({"type":"progress","notebook":notebook,"section":section,"title":title,"count":count}),
-                    export::ExportEvent::Done { total, public_count } =>
-                        serde_json::json!({"type":"done","total":total,"public_count":public_count}),
-                    export::ExportEvent::Error(msg) =>
-                        serde_json::json!({"type":"error","message":msg}),
+                    export::ExportEvent::Progress {
+                        notebook,
+                        section,
+                        title,
+                        count,
+                    } => {
+                        serde_json::json!({"type":"progress","notebook":notebook,"section":section,"title":title,"count":count})
+                    }
+                    export::ExportEvent::Done {
+                        total,
+                        public_count,
+                    } => {
+                        serde_json::json!({"type":"done","total":total,"public_count":public_count})
+                    }
+                    export::ExportEvent::Error(msg) => {
+                        serde_json::json!({"type":"error","message":msg})
+                    }
                 };
-                if tx2.send(payload.to_string()).await.is_err() { break; }
+                if tx2.send(payload.to_string()).await.is_err() {
+                    break;
+                }
             }
         });
 
         let http = reqwest::Client::new();
         if let Err(e) = export::run(http, cfg, Some(progress_tx)).await {
-            let _ = tx.send(serde_json::json!({"type":"error","message":e.to_string()}).to_string()).await;
+            let _ = tx
+                .send(serde_json::json!({"type":"error","message":e.to_string()}).to_string())
+                .await;
         }
 
         // Reload notes after export
@@ -1095,7 +1296,7 @@ async fn export_start(State(state): State<SharedState>) -> impl IntoResponse {
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
     ))
 }
 
@@ -1106,23 +1307,31 @@ async fn reformat_start(
     {
         let lock = state.lock().await;
         if lock.reformat_running {
-            return Err((StatusCode::CONFLICT, Json(serde_json::json!({"error": "reformat already running"}))));
+            return Err((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error": "reformat already running"})),
+            ));
         }
     }
 
     // Parse mode and dry_run from optional JSON body.
     let body = body.map(|b| b.0).unwrap_or_default();
     let mode_str = body.get("mode").and_then(|v| v.as_str()).unwrap_or("both");
-    let dry_run  = body.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+    let dry_run = body
+        .get("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mode = match mode_str {
         "reformat" => reformat::ReformatMode::Reformat,
-        "explain"  => reformat::ReformatMode::Explain,
-        _          => reformat::ReformatMode::Both,
+        "explain" => reformat::ReformatMode::Explain,
+        _ => reformat::ReformatMode::Both,
     };
 
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let stream = ReceiverStream::new(rx);
-    let sse_stream = TokioStreamExt::map(stream, |d| Ok::<Event, std::convert::Infallible>(Event::default().data(d)));
+    let sse_stream = TokioStreamExt::map(stream, |d| {
+        Ok::<Event, std::convert::Infallible>(Event::default().data(d))
+    });
 
     let state_clone = Arc::clone(&state);
     tokio::spawn(async move {
@@ -1145,36 +1354,48 @@ async fn reformat_start(
             notebook_filter: None,
         };
 
-        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel::<reformat::ReformatEvent>(64);
+        let (progress_tx, mut progress_rx) =
+            tokio::sync::mpsc::channel::<reformat::ReformatEvent>(64);
         let tx2 = tx.clone();
         tokio::spawn(async move {
             while let Some(evt) = progress_rx.recv().await {
                 let payload = match evt {
-                    reformat::ReformatEvent::Progress { file, count, total } =>
-                        serde_json::json!({"type":"progress","file":file,"count":count,"total":total}),
-                    reformat::ReformatEvent::Done { processed } =>
-                        serde_json::json!({"type":"done","processed":processed}),
-                    reformat::ReformatEvent::Error(msg) =>
-                        serde_json::json!({"type":"error","message":msg}),
+                    reformat::ReformatEvent::Progress { file, count, total } => {
+                        serde_json::json!({"type":"progress","file":file,"count":count,"total":total})
+                    }
+                    reformat::ReformatEvent::Done { processed } => {
+                        serde_json::json!({"type":"done","processed":processed})
+                    }
+                    reformat::ReformatEvent::Error(msg) => {
+                        serde_json::json!({"type":"error","message":msg})
+                    }
                 };
-                if tx2.send(payload.to_string()).await.is_err() { break; }
+                if tx2.send(payload.to_string()).await.is_err() {
+                    break;
+                }
             }
         });
 
         if let Err(e) = reformat::run(cfg, Some(progress_tx)).await {
-            let _ = tx.send(serde_json::json!({"type":"error","message":e.to_string()}).to_string()).await;
+            let _ = tx
+                .send(serde_json::json!({"type":"error","message":e.to_string()}).to_string())
+                .await;
         }
 
         // Reload notes from disk so the Review UI reflects reformatted content.
         let mut lock = state_clone.lock().await;
         lock.reformat_running = false;
-        if let Ok(refreshed) = load_notes(&lock.logseq_dir.clone(), &lock.public_dir.clone(), &lock.llm.model.clone()) {
+        if let Ok(refreshed) = load_notes(
+            &lock.logseq_dir.clone(),
+            &lock.public_dir.clone(),
+            &lock.llm.model.clone(),
+        ) {
             lock.notes = refreshed;
         }
     });
 
     Ok(Sse::new(sse_stream).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
     ))
 }
 
@@ -1187,15 +1408,27 @@ fn config_path() -> std::path::PathBuf {
 /// Merge persisted config (if any) over the defaults provided by the caller.
 fn load_llm_config(defaults: LlmConfig) -> LlmConfig {
     let path = config_path();
-    let Ok(data) = std::fs::read_to_string(&path) else { return defaults; };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else { return defaults; };
+    let Ok(data) = std::fs::read_to_string(&path) else {
+        return defaults;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
+        return defaults;
+    };
     // Deserialize into Settings to pull all LLM fields
     let s: Option<Settings> = serde_json::from_value(v).ok();
     match s {
         Some(s) => LlmConfig {
             provider: s.provider,
-            base_url: if s.base_url.is_empty() { defaults.base_url } else { s.base_url },
-            model: if s.model.is_empty() { defaults.model } else { s.model },
+            base_url: if s.base_url.is_empty() {
+                defaults.base_url
+            } else {
+                s.base_url
+            },
+            model: if s.model.is_empty() {
+                defaults.model
+            } else {
+                s.model
+            },
             api_key: s.api_key,
             num_ctx: s.num_ctx,
         },
@@ -1245,7 +1478,13 @@ async fn save_settings(
     let path = config_path();
     let json = match serde_json::to_string_pretty(&body) {
         Ok(s) => s,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response()
+        }
     };
 
     // Write config with owner-only permissions so API keys aren't world-readable.
@@ -1257,13 +1496,17 @@ async fn save_settings(
             use std::io::Write;
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             std::fs::OpenOptions::new()
-                .write(true).create(true).truncate(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
                 .mode(0o600)
                 .open(&path)
                 .and_then(|mut f| {
                     // Tighten permissions on any pre-existing file; warn on failure
                     // rather than silently leaving API keys world-readable.
-                    if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+                    if let Err(e) =
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    {
                         eprintln!("warning: failed to restrict config file permissions: {e}");
                     }
                     f.write_all(json.as_bytes())
@@ -1276,7 +1519,11 @@ async fn save_settings(
     };
 
     if let Err(e) = write_result {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response();
     }
 
     let mut lock = state.lock().await;
@@ -1295,7 +1542,11 @@ async fn llm_test(State(state): State<SharedState>) -> impl IntoResponse {
     let cfg = state.lock().await.llm.clone();
     match ollama::test_connection(&cfg).await {
         Ok(models) => Json(serde_json::json!({"ok": true, "models": models})).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"ok": false, "error": e}))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"ok": false, "error": e})),
+        )
+            .into_response(),
     }
 }
 
@@ -1329,7 +1580,11 @@ async fn open_folder(
         .unwrap_or(public);
 
     if requested != allowed_logseq && requested != allowed_public {
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "path not allowed"}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "path not allowed"})),
+        )
+            .into_response();
     }
 
     // macOS: open in Finder
@@ -1348,43 +1603,63 @@ async fn ollama_models(State(state): State<SharedState>) -> impl IntoResponse {
     };
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let http = reqwest::Client::new();
-    match http.get(&url).timeout(std::time::Duration::from_secs(5)).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            match resp.json::<serde_json::Value>().await {
-                Ok(json) => {
-                    let models: Vec<String> = json["models"]
-                        .as_array()
-                        .unwrap_or(&vec![])
-                        .iter()
-                        .filter_map(|m| m["name"].as_str().map(str::to_string))
-                        .collect();
-                    Json(serde_json::json!({ "models": models })).into_response()
-                }
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+    match http
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+            Ok(json) => {
+                let models: Vec<String> = json["models"]
+                    .as_array()
+                    .unwrap_or(&vec![])
+                    .iter()
+                    .filter_map(|m| m["name"].as_str().map(str::to_string))
+                    .collect();
+                Json(serde_json::json!({ "models": models })).into_response()
             }
-        }
-        Ok(resp) => (StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({"error": format!("Ollama returned {}", resp.status())}))).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response(),
+        },
+        Ok(resp) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("Ollama returned {}", resp.status())})),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response(),
     }
 }
 
 #[derive(serde::Deserialize)]
-struct OpenUrlQuery { url: String }
+struct OpenUrlQuery {
+    url: String,
+}
 
 async fn open_url(
     axum::extract::Query(params): axum::extract::Query<OpenUrlQuery>,
 ) -> impl IntoResponse {
     // Allowlist: only Microsoft login/device-code URLs
     let allowed = params.url.starts_with("https://microsoft.com/devicelogin")
-        || params.url.starts_with("https://www.microsoft.com/devicelogin")
+        || params
+            .url
+            .starts_with("https://www.microsoft.com/devicelogin")
         || params.url.starts_with("https://microsoft.com/link")
         || params.url.starts_with("https://www.microsoft.com/link")
         || params.url.starts_with("https://login.microsoftonline.com/");
     if !allowed {
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "url not allowed"}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "url not allowed"})),
+        )
+            .into_response();
     }
     let _ = open::that(&params.url);
     (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response()
