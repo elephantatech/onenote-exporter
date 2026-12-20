@@ -1,0 +1,31 @@
+title: OneNote Exporter
+description: Export Microsoft OneNote notebooks to Logseq Markdown with local AI review. Native macOS desktop app built in Rust.
+url: "https://elephantatech.github.io"
+baseurl: "/onenote-exporter"
+
+theme: minima
+
+author:
+  name: elephantatech
+  url: https://github.com/elephantatech
+
+github_username: elephantatech
+repository: elephantatech/onenote-exporter
+
+show_excerpts: true
+
+header_pages:
+  - index.md
+  - AZURE_SETUP.md
+  - ARCHITECTURE.md
+
+plugins:
+  - jekyll-seo-tag
+  - jekyll-feed
+
+markdown: kramdown
+highlighter: rouge
+
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge

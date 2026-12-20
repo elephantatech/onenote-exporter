@@ -1,3 +1,9 @@
+---
+layout: page
+title: Azure Setup Guide
+nav_order: 2
+---
+
 # Azure App Registration Setup
 
 You need a free Microsoft Entra (Azure AD) app registration to use the Microsoft Graph OneNote API. This takes about 5 minutes and costs nothing on the free Entra ID tier.

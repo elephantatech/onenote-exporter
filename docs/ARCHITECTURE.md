@@ -1,3 +1,9 @@
+---
+layout: page
+title: Architecture
+nav_order: 3
+---
+
 # Architecture
 
 ## Module map
