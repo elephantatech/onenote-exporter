@@ -90,7 +90,7 @@ The privacy gate in `analyzer.rs` decides whether a note is public-worthy. All t
 
 ## Note statuses
 
-Notes in the Review panel have one of five statuses:
+Notes in the Review panel have one of four statuses:
 
 | Status | Meaning |
 |--------|---------|

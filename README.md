@@ -1,6 +1,10 @@
 # OneNote Exporter
 
+[![CI](https://github.com/elephantatech/onenote-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/elephantatech/onenote-exporter/actions/workflows/ci.yml)
+
 Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown, review and rewrite notes with a local Ollama LLM (or Anthropic/OpenAI), and curate the best ones into a clean public knowledge base.
+
+**[📖 Documentation site](https://elephantatech.github.io/onenote-exporter/)** · **[📦 Download v0.1.0-alpha](https://github.com/elephantatech/onenote-exporter/releases/tag/v0.1.0-alpha)**
 
 ## Screenshots
 
@@ -28,16 +32,29 @@ The app opens a native macOS window. Sign in with your Microsoft account on the 
 
 ## First-time setup
 
-You need a free Azure app registration to authenticate with the Microsoft Graph API. See [docs/AZURE_SETUP.md](docs/AZURE_SETUP.md) for the full walkthrough (about 5 minutes).
+> **⚠️ Do the Azure setup before building.** You need a free Azure app registration to authenticate with the Microsoft Graph API. See [docs/AZURE_SETUP.md](docs/AZURE_SETUP.md) for the full walkthrough (about 5 minutes).
 
 Set your client ID before first run:
 
 ```bash
+# macOS / Linux
 export ONENOTE_CLIENT_ID=your-azure-app-client-id
 ./target/release/onenote-export
+
+# Windows (PowerShell)
+$env:ONENOTE_CLIENT_ID="your-azure-app-client-id"
+.\target\release\onenote-export.exe
 ```
 
 Or configure it in the app under **Settings → Microsoft**.
+
+### Platform requirements
+
+| Platform | Requirement |
+|----------|-------------|
+| **macOS 12+** | Nothing extra — works out of the box |
+| **Windows 10+** | WebView2 runtime (ships with Edge / Windows 10+) |
+| **Linux** | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev` |
 
 ## Desktop app workflow
 

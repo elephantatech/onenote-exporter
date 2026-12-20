@@ -7,6 +7,8 @@ title: OneNote Exporter
 
 Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown using a local Ollama AI — with a native macOS desktop app built in Rust.
 
+[![CI](https://github.com/elephantatech/onenote-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/elephantatech/onenote-exporter/actions/workflows/ci.yml)
+
 **[⭐ Star on GitHub](https://github.com/elephantatech/onenote-exporter)** · **[📦 Download v0.1.0-alpha](https://github.com/elephantatech/onenote-exporter/releases/tag/v0.1.0-alpha)** · **[🐛 Report an Issue](https://github.com/elephantatech/onenote-exporter/issues)**
 
 ---
@@ -54,7 +56,13 @@ Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown using 
 > **[→ Azure Setup Guide](AZURE_SETUP)** — do this before anything else.
 
 ### Requirements
-- macOS 12+ (Monterey or later)
+
+| Platform | Requirement |
+|----------|-------------|
+| **macOS 12+** | Nothing extra |
+| **Windows 10+** | WebView2 (ships with Edge / Windows 10+) |
+| **Linux** | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev` |
+
 - [Rust](https://rustup.rs) to build from source
 - [Ollama](https://ollama.ai) running locally (or an Anthropic/OpenAI API key)
 - A free Azure app registration — **[set this up first](AZURE_SETUP)**
