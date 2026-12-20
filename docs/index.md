@@ -49,13 +49,21 @@ Export all your Microsoft OneNote notebooks to Logseq-compatible Markdown using 
 
 ## Quick Start
 
+> **⚠️ Do the Azure setup first.**
+> Before building or running the app, you need a free Microsoft Azure app registration to access the OneNote API. It takes about 5 minutes and costs nothing.
+> **[→ Azure Setup Guide](AZURE_SETUP)** — do this before anything else.
+
 ### Requirements
 - macOS 12+ (Monterey or later)
 - [Rust](https://rustup.rs) to build from source
 - [Ollama](https://ollama.ai) running locally (or an Anthropic/OpenAI API key)
-- A free Azure app registration — see the [Azure Setup Guide](AZURE_SETUP)
+- A free Azure app registration — **[set this up first](AZURE_SETUP)**
 
-### Install
+### Step 1 — Azure setup (5 minutes, one time only)
+
+Go to **[Azure Setup Guide](AZURE_SETUP)** and follow the steps to register a free app. You'll get a **Client ID** (a GUID) that you'll need in Step 3.
+
+### Step 2 — Build
 
 ```bash
 git clone https://github.com/elephantatech/onenote-exporter
@@ -63,14 +71,16 @@ cd onenote-exporter
 cargo build --release
 ```
 
-### Run
+### Step 3 — Run
 
 ```bash
-export ONENOTE_CLIENT_ID=your-azure-client-id
+export ONENOTE_CLIENT_ID=your-azure-client-id-from-step-1
 ./target/release/onenote-export
 ```
 
 The app opens a native macOS window. Sign in with your Microsoft account via the **Auth** panel, then export and review your notes.
+
+> **Tip:** You can also set your Client ID in the app under **Settings → Microsoft** instead of using the environment variable.
 
 ---
 
